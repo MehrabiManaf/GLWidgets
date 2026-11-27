@@ -211,6 +211,43 @@ TEST(aToolBarsButtonsTakeTheSizesItIsGiven) {
     CHECK(near(tools.children()[0]->size().width, s.buttonSize));
 }
 
+TEST(toolbarIconsUseTheCompositedButtonSurface) {
+    auto ui = tests::testContext();
+    IconAtlas atlas(1, 256);
+    ui.icons = &atlas;
+    ui.theme = Theme::light();
+    auto& style = ui.theme.toolBar;
+    style.button.normal = {0, 0, 0, 0};
+    style.checked = {1, 1, 1, 0.5f};
+    tests::FakeHost host;
+    UiRoot root(ui, &host);
+    auto bar = std::make_unique<ToolBar>();
+    auto action = std::make_shared<Action>("Snap");
+    const Icon icon = Icon::fromSvg(R"(<svg viewBox="0 0 16 16"><rect width="16" height="16" fill="#555555"/></svg>)");
+    action->setIcon(icon);
+    action->setCheckable(true);
+    bar->addAction(action);
+    root.setContent(std::move(bar));
+    root.setSize({200, 50});
+    root.layout();
+    auto paintAndCheck = [&](std::optional<Color> surface) {
+        paint::DrawList list;
+        root.paint(list);
+        atlas.clearDirty();
+        const int side = static_cast<int>(style.iconSize);
+        atlas.image(icon, side, side, surface);
+        CHECK(atlas.dirty().empty()); // painting already populated this exact variant
+    };
+    paintAndCheck(std::nullopt);
+    action->setChecked(true);
+    paintAndCheck(mix(style.background, style.checked, style.checked.a));
+    ui.theme = Theme::dark();
+    action->setChecked(false);
+    paintAndCheck(mix(style.background, style.button.normal, style.button.normal.a));
+    action->setEnabled(false);
+    paintAndCheck(std::nullopt);
+}
+
 TEST(svgIconsAreRasterizedOnceAtEachSize) {
     IconAtlas atlas(1, 256);
     const Icon square = Icon::fromSvg(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="0" y="0" width="16" height="16" fill="#ff0000"/></svg>)");
@@ -226,6 +263,23 @@ TEST(svgIconsAreRasterizedOnceAtEachSize) {
         return std::to_integer<int>(p[0]) << 24 | std::to_integer<int>(p[1]) << 16 | std::to_integer<int>(p[2]) << 8 | std::to_integer<int>(p[3]);
     };
     CHECK(pixel(a, 8, 8) == static_cast<int>(0xff0000ffu));
+    const Color red{1, 0, 0}, black{0, 0, 0};
+    const PixelRect onRed = atlas.image(square, 16, 16, red);
+    CHECK(onRed != a && atlas.image(square, 16, 16, red) == onRed);
+    const auto adjusted = static_cast<std::uint32_t>(pixel(onRed, 8, 8));
+    const Color ink{(adjusted >> 24) / 255.f, ((adjusted >> 16) & 255) / 255.f, ((adjusted >> 8) & 255) / 255.f};
+    const float l1 = relativeLuminance(red) + 0.05f, l2 = relativeLuminance(ink) + 0.05f;
+    CHECK(std::max(l1, l2) / std::min(l1, l2) >= 2.98f && (adjusted & 255) == 255);
+    CHECK(pixel(atlas.image(square, 16, 16, black), 8, 8) == pixel(a, 8, 8));
+    const Icon strokes = Icon::fromSvg(R"(<svg viewBox="0 0 16 16"><rect width="8" height="16" fill="#181818"/><rect x="8" width="8" height="16" fill="#eeeeee" opacity=".5"/></svg>)");
+    const PixelRect original = atlas.image(strokes, 16, 16);
+    const PixelRect dark = atlas.image(strokes, 16, 16, black);
+    const PixelRect light = atlas.image(strokes, 16, 16, Color{1, 1, 1});
+    CHECK(pixel(dark, 4, 8) != pixel(original, 4, 8));
+    CHECK(pixel(dark, 12, 8) == pixel(original, 12, 8));
+    CHECK(pixel(light, 4, 8) == pixel(original, 4, 8));
+    CHECK(pixel(light, 12, 8) != pixel(original, 12, 8));
+    CHECK((pixel(light, 12, 8) & 255) == (pixel(original, 12, 8) & 255));
     const PixelRect m = atlas.image(mono, 16, 16);
     CHECK(pixel(m, 8, 8) == static_cast<int>(0xffffffffu));
     // not SVG: refused

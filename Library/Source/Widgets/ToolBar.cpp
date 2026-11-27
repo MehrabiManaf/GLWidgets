@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Widgets/ToolBar.hpp>
+#include "IconContrast.hpp"
 
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
@@ -10,6 +11,7 @@
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
 #include <algorithm>
+#include <array>
 
 namespace glw {
 
@@ -24,6 +26,20 @@ const ToolBarStyle& toolStyle(const Widget& widget) {
         return r->context().theme.toolBar;
     static const ToolBarStyle unstyled = Theme::dark().toolBar;
     return unstyled;
+}
+
+// Buttons share a handful of ink/background pairs across their normal, hovered, pressed and checked states.
+Color toolIconInk(Color ink, Color surface) {
+    struct Entry { Color ink, surface, adjusted; };
+    static thread_local std::array<Entry, 8> entries;
+    static thread_local std::size_t used = 0, next = 0;
+    for (std::size_t i = 0; i < used; ++i)
+        if (entries[i].ink == ink && entries[i].surface == surface) return entries[i].adjusted;
+    const Color adjusted = iconInk(ink, relativeLuminance(surface));
+    entries[next] = {ink, surface, adjusted};
+    next = (next + 1) % entries.size();
+    used = std::min(used + 1, entries.size());
+    return adjusted;
 }
 
 // Three dots: what does not fit.
@@ -122,8 +138,14 @@ void ToolButton::paint(PaintContext& context) {
         const float button = buttonSize(), icon = iconSize();
         const float x = label_ ? (rightToLeft() ? r.width - (button + icon) / 2 : (button - icon) / 2) : (r.width - icon) / 2;
         // a monochrome one in the ink; one of its own colors faded when disabled
-        const Color tint = action_->icon().monochrome() ? ink : Color{1, 1, 1, enabled ? 1.0f : s.disabledIconOpacity};
-        action_->icon().draw(context, {x, (r.height - icon) / 2, icon, icon}, tint);
+        // Use the destination fill so a hover animation does not rasterize an SVG for every intermediate shade.
+        const Color surface = mix(s.background, background, background.a);
+        const bool mono = action_->icon().monochrome();
+        const Color tint = mono ? (enabled ? toolIconInk(ink, surface) : ink) : Color{1, 1, 1, enabled ? 1.0f : s.disabledIconOpacity};
+        // On an idle light toolbar, pale fills and white details provide contrast within the artwork itself.
+        const bool adaptArtwork = enabled && !mono && (checked || state.hovered || state.pressed || context.ui.theme.isDark());
+        action_->icon().draw(context, {x, (r.height - icon) / 2, icon, icon}, tint,
+                             adaptArtwork ? std::optional{surface} : std::nullopt);
     }
     if (label_)
         label_->setColor(ink);

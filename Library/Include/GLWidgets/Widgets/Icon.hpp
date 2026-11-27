@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,6 +48,8 @@ public:
     bool monochrome() const;
     // Into `rect` (the painter's coordinates), on the target's pixels.
     void draw(PaintContext& context, const Rect& rect, Color color) const;
+    // For multicolor SVGs, adapt the ink to the background when supplied. Monochrome icons use the given tint.
+    void draw(PaintContext& context, const Rect& rect, Color color, std::optional<Color> background) const;
 
     friend bool operator==(const Icon& a, const Icon& b) { return a.data_ == b.data_; }
 
@@ -67,6 +70,7 @@ public:
 
     // `icon` at `width` x `height` pixels: where it is in the atlas (rasterized the first time); empty when it cannot be.
     PixelRect image(const Icon& icon, int width, int height);
+    PixelRect image(const Icon& icon, int width, int height, std::optional<Color> background);
     paint::TextureId texture() const;
     PixelSize size() const;
 

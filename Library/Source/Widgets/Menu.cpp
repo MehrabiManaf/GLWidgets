@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Widgets/Menu.hpp>
+#include "IconContrast.hpp"
 
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
@@ -25,6 +26,12 @@ const MenuStyle& menuStyle(const Widget& widget) {
         return r->context().theme.menu;
     static const MenuStyle unstyled = Theme::dark().menu;
     return unstyled;
+}
+
+Color checkedFill(const MenuStyle& s, bool chosen) {
+    if (s.highlightBevel.relief > 0)
+        return chosen ? lit(s.highlight, -0.18f) : s.highlight;
+    return chosen ? withAlpha(s.highlightText, 0.25f) : withAlpha(s.highlight, 0.45f);
 }
 
 // The content of a menu's popup: its items, in rows.
@@ -131,15 +138,18 @@ protected:
                     const Rect key{x - 11, middle - 11, 22, 22};
                     const float radius = std::min(s.cornerRadius, 6.0f);
                     if (s.highlightBevel.relief > 0) {
-                        paintSunken(p, key, radius, chosen ? lit(s.highlight, -0.18f) : s.highlight, lit(s.highlight, -0.3f), s.highlightBevel);
+                        paintSunken(p, key, radius, checkedFill(s, chosen), lit(s.highlight, -0.3f), s.highlightBevel);
                     } else {
-                        p.fillRoundedRect(key, radius, chosen ? withAlpha(s.highlightText, 0.25f) : withAlpha(s.highlight, 0.45f));
+                        p.fillRoundedRect(key, radius, checkedFill(s, chosen));
                         p.strokeRoundedRect(key, radius, 1, chosen ? withAlpha(s.highlightText, 0.6f) : s.highlight);
                     }
                 }
                 // a monochrome one in the mark's color; one of its own colors faded when disabled
-                item.icon.draw(context, {x - 8, middle - 8, 16, 16},
-                               item.icon.monochrome() ? mark : Color{1, 1, 1, item.enabled ? 1.0f : 0.35f});
+                const bool mono = item.icon.monochrome();
+                const auto& colors = row.iconColors[chosen ? 1 : 0];
+                const Color tint = mono ? (item.enabled ? colors.ink : mark) : Color{1, 1, 1, item.enabled ? 1.0f : 0.35f};
+                item.icon.draw(context, {x - 8, middle - 8, 16, 16}, tint,
+                               item.enabled && !mono ? std::optional{colors.surface} : std::nullopt);
             } else if (item.checked.value_or(false)) {
                 const float x = rtl ? width - textInset - markRoom / 2 + 2 : textInset + markRoom / 2 - 2;
                 const Point points[] = {{x - 5, middle}, {x - 1.5f, middle + 3.5f}, {x + 5, middle - 4}};
@@ -231,6 +241,19 @@ protected:
     void onStyleChanged() override {
         const MenuStyle& s = menuStyle(*this);
         for (std::size_t i = 0; i < rows_.size(); ++i) {
+            const MenuItem& item = items_[i];
+            if (!item.icon.empty() && item.enabled) {
+                for (int chosen = 0; chosen < 2; ++chosen) {
+                    auto& colors = rows_[i].iconColors[chosen];
+                    colors.surface = chosen ? mix(s.background, s.highlight, s.highlight.a) : s.background;
+                    if (item.checked.value_or(false)) {
+                        const Color fill = checkedFill(s, chosen != 0);
+                        colors.surface = mix(colors.surface, fill, fill.a);
+                    }
+                    if (item.icon.monochrome())
+                        colors.ink = iconInk(chosen ? s.highlightText : s.mark, relativeLuminance(colors.surface));
+                }
+            }
             if (rows_[i].text)
                 rows_[i].text->setColor(items_[i].enabled ? s.text : s.disabledText);
             if (rows_[i].shortcut)
@@ -249,6 +272,8 @@ protected:
 
 private:
     struct Row {
+        struct IconColors { Color surface, ink; };
+        IconColors iconColors[2]{};
         Label* text = nullptr;
         Label* shortcut = nullptr;
         float y = 0;

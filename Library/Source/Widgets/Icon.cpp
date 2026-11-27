@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Widgets/Icon.hpp>
+#include "IconContrast.hpp"
 
 #include <GLWidgets/Core/Assert.hpp>
 #include <GLWidgets/Core/Error.hpp>
@@ -107,6 +108,10 @@ bool Icon::monochrome() const {
 }
 
 void Icon::draw(PaintContext& context, const Rect& rect, Color color) const {
+    draw(context, rect, color, std::nullopt);
+}
+
+void Icon::draw(PaintContext& context, const Rect& rect, Color color, std::optional<Color> background) const {
     if (!data_ || rect.empty())
         return;
     paint::Painter& p = context.painter;
@@ -124,7 +129,7 @@ void Icon::draw(PaintContext& context, const Rect& rect, Color color) const {
     const int w = std::max(1, static_cast<int>(std::lround(target.width * ppd)));
     const int h = std::max(1, static_cast<int>(std::lround(target.height * ppd)));
     const float x = std::round(target.x * ppd), y = std::round(target.y * ppd);
-    const PixelRect image = atlas->image(*this, w, h);
+    const PixelRect image = atlas->image(*this, w, h, background);
     if (image.empty())
         return;
     const PixelSize size = atlas->size();
@@ -141,12 +146,14 @@ namespace {
 struct Key {
     std::uint64_t icon;
     int width, height;
+    std::uint32_t background;
     bool operator==(const Key&) const = default;
 };
 
 struct KeyHash {
     std::size_t operator()(const Key& k) const {
-        return std::hash<std::uint64_t>()(k.icon) ^ (static_cast<std::size_t>(k.width) << 20) ^ static_cast<std::size_t>(k.height);
+        return std::hash<std::uint64_t>()(k.icon) ^ (static_cast<std::size_t>(k.width) << 20) ^ static_cast<std::size_t>(k.height) ^
+               (static_cast<std::size_t>(k.background) * 2654435761u);
     }
 };
 
@@ -219,10 +226,17 @@ IconAtlas::IconAtlas(paint::TextureId texture, int size) : impl_(std::make_uniqu
 IconAtlas::~IconAtlas() = default;
 
 PixelRect IconAtlas::image(const Icon& icon, int width, int height) {
+    return image(icon, width, height, std::nullopt);
+}
+
+PixelRect IconAtlas::image(const Icon& icon, int width, int height, std::optional<Color> background) {
     Impl& d = *impl_;
     if (!icon.data_ || !icon.data_->svg || width <= 0 || height <= 0 || width > d.size || height > d.size)
         return {};
-    const Key key{icon.data_->id, width, height};
+    const auto byte = [](float c) { return static_cast<std::uint32_t>(std::lround(std::clamp(c, 0.0f, 1.0f) * 255)); };
+    const bool adapt = background.has_value() && !icon.monochrome();
+    const auto surface = adapt ? 0x1000000u | byte(background->r) << 16 | byte(background->g) << 8 | byte(background->b) : 0u;
+    const Key key{icon.data_->id, width, height, surface};
     if (const auto it = d.images.find(key); it != d.images.end())
         return it->second;
     PixelRect rect = d.allocate(width, height);
@@ -248,6 +262,23 @@ PixelRect IconAtlas::image(const Icon& icon, int width, int height) {
     d.canvas->sync();
     d.canvas->remove(data.svg);         // the icon's reference keeps it
     const bool mono = data.monochrome;
+    if (adapt) {
+        const float luminance = relativeLuminance(*background);
+        std::unordered_map<std::uint32_t, std::uint32_t> shades;
+        for (auto& pixel : d.scratch) {
+            const auto alpha = pixel >> 24;
+            if (!alpha) continue;
+            auto [it, fresh] = shades.try_emplace(pixel);
+            if (fresh) {
+                const float scaleToInk = 1.0f / static_cast<float>(alpha);
+                const Color ink{(pixel & 255) * scaleToInk, ((pixel >> 8) & 255) * scaleToInk, ((pixel >> 16) & 255) * scaleToInk};
+                const Color shade = iconInk(ink, luminance);
+                const auto channel = [alpha](float c) { return static_cast<std::uint32_t>(std::lround(c * alpha)); };
+                it->second = (alpha << 24) | (channel(shade.b) << 16) | (channel(shade.g) << 8) | channel(shade.r);
+            }
+            pixel = it->second;
+        }
+    }
     for (int row = 0; row < height; ++row) {
         const std::uint32_t* source = &d.scratch[static_cast<std::size_t>(row) * width];
         std::byte* target = &d.pixels[(static_cast<std::size_t>(rect.y + row) * d.size + rect.x) * 4];
