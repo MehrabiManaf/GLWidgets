@@ -37,6 +37,7 @@ public:
         Colors colors = Colors::Warm;
         float rowHeight = 18;
         LocalizedText rootName{"all"};      // its root frame's name
+        bool insertionOrder = false;        // lay out siblings in the order their stacks first arrived
     };
 
     FlameGraph();
@@ -74,7 +75,15 @@ private:
         int parent = -1;
         std::uint32_t depth = 0;
         std::map<std::string, int, std::less<>> children;   // in the order of their names
+        std::vector<int> arrivals;          // populated only for insertion order
     };
+    template<class Visit> void visitChildren(const Node& node, Visit visit) const {
+        if (props_.insertionOrder) {
+            for (int child : node.arrivals) if (!visit(child)) break;
+        } else {
+            for (const auto& entry : node.children) if (!visit(entry.second)) break;
+        }
+    }
     // A frame where it was painted.
     struct Placed {
         Rect rect;

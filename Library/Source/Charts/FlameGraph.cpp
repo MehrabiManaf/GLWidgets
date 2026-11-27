@@ -72,6 +72,7 @@ void FlameGraph::addStack(std::span<const std::string> frames, double weight) {
             next = static_cast<int>(nodes_.size());
             const std::uint32_t depth = nodes_[static_cast<std::size_t>(at)].depth + 1;
             nodes_[static_cast<std::size_t>(at)].children.emplace(frame, next);
+            if (props_.insertionOrder) nodes_[static_cast<std::size_t>(at)].arrivals.push_back(next);
             nodes_.push_back({.name = frame, .parent = at, .depth = depth});
         }
         at = next;
@@ -125,13 +126,13 @@ std::pair<double, double> FlameGraph::span(int node) const {
     const Node& n = nodes_[static_cast<std::size_t>(node)];
     const auto [start, end] = span(n.parent);
     (void)end;
-    // after its siblings before it (in the order of their names)
     double before = 0;
-    for (const auto& [name, child] : nodes_[static_cast<std::size_t>(n.parent)].children) {
+    visitChildren(nodes_[static_cast<std::size_t>(n.parent)], [&](int child) {
         if (child == node)
-            break;
+            return false;
         before += nodes_[static_cast<std::size_t>(child)].value;
-    }
+        return true;
+    });
     const double low = start + before / all;
     return {low, low + n.value / all};
 }
@@ -248,10 +249,11 @@ void FlameGraph::paint(PaintContext& context) {
         frames.push_back({rect, color, index, n.depth});
         placed_.push_back({rect, index});
         double at = start;
-        for (const auto& [name, child] : n.children) {
+        visitChildren(n, [&](int child) {
             place(child, at);
             at += nodes_[static_cast<std::size_t>(child)].value / all;
-        }
+            return true;
+        });
     };
     place(0, 0);
 
