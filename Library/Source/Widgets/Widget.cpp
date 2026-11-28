@@ -146,6 +146,34 @@ void Widget::setPadding(Insets padding) {
     }
 }
 
+void Widget::setSizePolicy(SizePolicy horizontal, SizePolicy vertical) {
+    if (horizontalPolicy_ == horizontal && verticalPolicy_ == vertical) return;
+    horizontalPolicy_ = horizontal;
+    verticalPolicy_ = vertical;
+    invalidateLayout();
+}
+
+Size Widget::minimumLayoutSize() const {
+    auto minimum = leastSize();
+    const auto hint = sizeHint();
+    const auto lower = [](float value, float wanted, SizePolicy policy) {
+        return policy == SizePolicy::Fixed || policy == SizePolicy::Minimum || policy == SizePolicy::MinimumExpanding ?
+            std::max(value, wanted) : value;
+    };
+    return {lower(minimum.width, hint.width, horizontalSizePolicy()), lower(minimum.height, hint.height, verticalSizePolicy())};
+}
+
+Size Widget::maximumLayoutSize(Size available) const {
+    auto maximum = greatestSize(available);
+    const auto minimum = minimumLayoutSize();
+    const auto hint = sizeHint();
+    const auto upper = [](float value, float wanted, float least, SizePolicy policy) {
+        return std::max(least, policy == SizePolicy::Fixed || policy == SizePolicy::Maximum ? std::min(value, wanted) : value);
+    };
+    return {upper(maximum.width, hint.width, minimum.width, horizontalSizePolicy()),
+        upper(maximum.height, hint.height, minimum.height, verticalSizePolicy())};
+}
+
 void Widget::setMinimumSize(Size size) {
     if (size != minimumSize_) {
         minimumSize_ = size;

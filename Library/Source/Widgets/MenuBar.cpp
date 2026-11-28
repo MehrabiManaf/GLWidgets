@@ -36,6 +36,9 @@ void shortcutsOf(const std::vector<MenuItem>& items, std::vector<std::shared_ptr
 
 MenuBar::MenuBar() {
     setAlignment(Alignment::Start, Alignment::Stretch);
+    overflow_ = &add(std::make_unique<Label>(LocalizedText("?")));
+    overflow_->setPadding({8, 0, 8, 0});
+    overflow_->setHitTestVisible(false);
 }
 
 MenuBar::~MenuBar() {
@@ -51,6 +54,10 @@ const MenuBarStyle& MenuBar::style() const {
 }
 
 void MenuBar::setMenus(std::vector<MenuItem> menus) {
+    ++opening_;
+    open_.reset();
+    hovered_.reset();
+    if (auto* popup = std::exchange(menuPopup_, nullptr); popup && popup->host()) popup->host()->closeWindow();
     for (Label* title : titles_)
         removeChild(*title);
     titles_.clear();
@@ -103,15 +110,21 @@ void MenuBar::registerShortcuts() {
 }
 
 void MenuBar::open(std::size_t index, bool byKeys) {
-    if (index >= menus_.size())
+    if (index == menus_.size() && overflowFrom_ < menus_.size()) {
+        std::vector<MenuItem> hidden(menus_.begin() + overflowFrom_, menus_.end());
+        if (!hidden.empty() && hidden.front().separator) hidden.erase(hidden.begin());
+        showMenu(*overflow_, {0, 0, overflow_->size().width, overflow_->size().height}, std::move(hidden));
         return;
+    }
+    if (index >= menus_.size() || menus_[index].separator) return;
     if (UiRoot* old = std::exchange(menuPopup_, nullptr); old && old->host())
         old->host()->closeWindow();
     const std::uint64_t opening = ++opening_;
     open_ = index;
-    menuPopup_ = showMenu(*this, titles_[index]->bounds(), menus_[index].items,
+    menuPopup_ = showMenu(*this, index >= overflowFrom_ ? overflow_->bounds() : titles_[index]->bounds(), menus_[index].items,
                           MenuOptions{.onClosed =
-                                          [this, opening] {
+                                          [this, opening, alive = std::weak_ptr<bool>(alive_)] {
+                                              if (alive.expired()) return;
                                               if (opening_ != opening)
                                                   return;       // another opened since
                                               open_.reset();
@@ -119,10 +132,15 @@ void MenuBar::open(std::size_t index, bool byKeys) {
                                               invalidatePaint();
                                           },
                                       .onAcross =
-                                          [this](int by) {
+                                          [this, alive = std::weak_ptr<bool>(alive_)](int by) {
+                                              if (alive.expired()) return;
                                               if (open_ && !menus_.empty()) {
                                                   const std::size_t n = menus_.size();
-                                                  open((*open_ + n + static_cast<std::size_t>(by + static_cast<int>(n))) % n, true);
+                                                  auto next = *open_;
+                                                  for (std::size_t step = 0; step < n; ++step) {
+                                                      next = (next + n + static_cast<std::size_t>(by + static_cast<int>(n))) % n;
+                                                      if (!menus_[next].separator) { open(next, true); break; }
+                                                  }
                                               }
                                           },
                                       .selectFirst = byKeys});
@@ -132,8 +150,9 @@ void MenuBar::open(std::size_t index, bool byKeys) {
 }
 
 std::optional<std::size_t> MenuBar::titleAt(Point point) const {
-    for (std::size_t i = 0; i < titles_.size(); ++i) {
-        if (titles_[i]->bounds().contains(point))
+    if (overflowFrom_ < menus_.size() && overflow_->bounds().contains(point)) return menus_.size();
+    for (std::size_t i = 0; i < overflowFrom_; ++i) {
+        if (!menus_[i].separator && titles_[i]->bounds().contains(point))
             return i;
     }
     return std::nullopt;
@@ -150,17 +169,26 @@ Size MenuBar::measureContent(Size) {
 }
 
 void MenuBar::arrangeContent(const Rect& content) {
-    // from the start side
     const bool rtl = rightToLeft();
-    float x = rtl ? content.right() : content.x;
-    for (Label* title : titles_) {
-        const float w = title->measure({unbounded, unbounded}).width;
-        if (rtl)
-            x -= w;
-        title->arrange({x, content.y, w, content.height});
-        if (!rtl)
-            x += w;
+    const float more = overflow_->measure({unbounded, unbounded}).width;
+    float total = 0;
+    for (auto* title : titles_) total += title->desiredSize().width;
+    const float limit = total > content.width ? std::max(0.0f, content.width - more) : content.width;
+    float used = 0;
+    overflowFrom_ = titles_.size();
+    for (std::size_t i = 0; i < titles_.size(); ++i) {
+        const float width = titles_[i]->desiredSize().width;
+        if (used + width > limit) overflowFrom_ = std::min(overflowFrom_, i);
+        const bool shown = i < overflowFrom_;
+        titles_[i]->setVisible(shown);
+        if (shown) {
+            titles_[i]->arrange({rtl ? content.right() - used - width : content.x + used, content.y, width, content.height});
+            used += width;
+        }
     }
+    overflow_->setVisible(overflowFrom_ < titles_.size());
+    if (overflow_->visible())
+        overflow_->arrange({rtl ? content.x : content.right() - more, content.y, std::min(more, content.width), content.height});
 }
 
 void MenuBar::paint(PaintContext& context) {
@@ -168,6 +196,12 @@ void MenuBar::paint(PaintContext& context) {
     paint::Painter& p = context.painter;
     p.fillRect({0, 0, size().width, size().height}, s.background);
     for (std::size_t i = 0; i < titles_.size(); ++i) {
+        if (i >= overflowFrom_) continue;
+        if (menus_[i].separator) {
+            const auto r = titles_[i]->bounds();
+            p.drawLine({r.center().x, r.y + 8}, {r.center().x, r.bottom() - 8}, 1, withAlpha(s.text, 0.25f));
+            continue;
+        }
         const VisualState state{.hovered = hovered_ == i, .pressed = open_ == i};
         const Rect r = titles_[i]->bounds();
         const float inset = std::min(4.0f, r.height / 6);

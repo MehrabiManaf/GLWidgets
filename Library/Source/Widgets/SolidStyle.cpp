@@ -95,9 +95,17 @@ void Theme::solid(Theme& t, bool dark) {
     t.button.bevel.shadow = t.toolBar.bevel.shadow = t.collapsiblePanel.bevel.shadow = t.checkBox.checkedBevel.shadow = shadow;
     t.itemView.headerBevel.shadow = t.table.headerBevel.shadow = shadow;
     t.itemView.rowBevel.shadow = t.table.rowBevel.shadow = shadow;
-    // its raised controls solids, thin: their bodies down into what they are on as deep as two and a half times Plastic's
-    // reliefs are high; their tops flat to a sharp edge (only their corners round, as seen from above)
-    t.reliefBricks = paint::ReliefBricks{.depth = 2.25f, .roughness = 0.18f, .bevel = 0};
+    // More pronounced reliefs and a softly rounded rim catch Plastic's highlight
+    // while keeping Solid's thin three-dimensional bodies.
+    for (Bevel* bevel : {&t.button.bevel, &t.toolBar.bevel, &t.collapsiblePanel.bevel, &t.lineEdit.bevel,
+                         &t.lineEdit.stepperBevel, &t.checkBox.bevel, &t.checkBox.checkedBevel,
+                         &t.itemView.headerBevel, &t.itemView.rowBevel, &t.table.headerBevel, &t.table.rowBevel,
+                         &t.dock.tabBevel, &t.dock.islandBevel, &t.card.bevel, &t.majorTab.bevel,
+                         &t.node.bevel, &t.node.bodyBevel, &t.chart.barBevel, &t.menu.bevel, &t.menu.highlightBevel,
+                         &t.toolTip.bevel, &t.dialog.bevel, &t.statusBar.bevel, &t.splitter.groove,
+                         &t.scrollBar.trackBevel, &t.scrollBar.thumbBevel})
+        bevel->relief *= 1.2f;
+    t.reliefBricks = paint::ReliefBricks{.depth = 2.25f, .roughness = 0.20f, .bevel = 0.8f};
     // seen from a little nearer than by default: their sides show toward the window's edges
     t.cameraDistance = 0.9f;
     // panels docked from a floating window fall into their places; floated, they rise into their window from behind it

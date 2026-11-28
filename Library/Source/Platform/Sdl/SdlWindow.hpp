@@ -41,6 +41,11 @@ public:
     void maximize() override;
     void setFullScreen(bool fullScreen) override;
     void setMinimumSize(Size size) override;
+    void setMaximumSize(Size size) override;
+    void setResizeConstraint(std::function<Size(Size)> constraint) override { resizeConstraint_ = std::move(constraint); }
+    void setMaximizable(bool enabled) override { maximizable_ = enabled; }
+    bool maximizable() const { return maximizable_; }
+    Size constrainedSize(Size proposed) const;
     bool fullScreen() const override;
     void restore() override;
     void setHitTest(HitTest hitTest) override;
@@ -71,6 +76,8 @@ private:
     // Where it was put: on the screens there are (keptOnScreens), when it was not.
     void keepOnScreens();
     HitTest hitTest_;
+    std::function<Size(Size)> resizeConstraint_;
+    bool maximizable_ = true;
 };
 
 } // namespace glw::platform::sdl

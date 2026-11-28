@@ -37,6 +37,7 @@ public:
     };
 
     ComboBox();
+    Size leastSize() const override;
     explicit ComboBox(Props props);
 
     void setItems(std::vector<LocalizedText> items);

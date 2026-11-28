@@ -65,6 +65,7 @@ namespace glw {
 
 class DockArea;
 class DockingHost;
+class ToolBar;
 struct DockGroup;
 
 // Who a panel belongs to, and so which areas take it (see above).
@@ -107,6 +108,12 @@ public:
     Widget* panelContent(std::size_t index) const { return entries_[index].content; }
     // Its own minimum, and room for the least of each of its panels (shown or not: a tab chosen fits) under its tab bar.
     Size leastSize() const override;
+    Size greatestSize(Size available = {unbounded, unbounded}) const override;
+    Size sizeHint() const override;
+    SizePolicy horizontalSizePolicy() const override;
+    SizePolicy verticalSizePolicy() const override;
+    bool toolbarOnly() const;
+    bool compactToolbarHeader() const;
     std::optional<std::size_t> indexOf(std::string_view id) const;
     // The panel at `index` known by another id, its tab showing another title (where it is: what it shows stays).
     void renamePanel(std::size_t index, std::string id, LocalizedText title);
@@ -196,6 +203,7 @@ private:
     std::optional<Rect> paintedTab_;
     Rect selectionFrom_;
     Animation selectionMove_{[this] { invalidatePaint(); }};
+    std::optional<float> toolbarHeight_;
     Animation barShown_{[this] { barStepped(); }};      // how much of the bar shows, from 0 to 1
     bool cornerHovered_ = false;
     Animation cornerGrown_{[this] { invalidatePaint(); }};      // the tongue under the mouse: from 0 to 1
@@ -234,6 +242,7 @@ protected:
 class GLW_EXPORT DockArea : public Widget {
 public:
     explicit DockArea(DockScope scope = DockScope::MajorTab);
+    bool maximizable() const override;
     ~DockArea() override;
 
     // The panels it takes: of this scope only.
@@ -263,6 +272,12 @@ public:
     // `nextTo`, in the first stack (Center) or beside everything there is. `nextTo` is a stack of the area, or its center
     // (beside it: on the End side for Center).
     DockTabs& addPanel(DockPanel panel, Widget* nextTo = nullptr, DockSide side = DockSide::Center, float share = 0.5f);
+    // Adds a compact, isolated toolbar panel. Content limits, hidden tabs and
+    // docking targets are managed by the framework.
+    DockTabs& addToolBar(std::string id, LocalizedText title, std::unique_ptr<ToolBar> toolbar,
+        Widget* nextTo = nullptr, DockSide side = DockSide::Top, float share = 0.05f, bool closable = false);
+    // Reopens a closed panel beside its previous neighbours, falling back to addPanel when they are gone.
+    DockTabs& reopenPanel(DockPanel panel);
     // Takes the panel `id` out: its content goes back to the caller (none when there is no such panel).
     std::unique_ptr<Widget> removePanel(std::string_view id);
     // The panel `id` known by `newId` from now on (saved layouts too), its tab showing `title`, where it is. False when
@@ -276,6 +291,9 @@ public:
     DockArea* home() const;
     // The areas of its floating windows (of its home's, for one of them).
     std::vector<DockArea*> floatingAreas() const;
+    // Before a panel is taken out by Close (including a floating window's Close): its layout and window are still available.
+    // An observer only: it must not change the dock tree.
+    void setOnPanelClosing(std::function<void(const std::string&)> handler) { onPanelClosing_ = std::move(handler); }
     // A panel's × was pressed: `handler` gets it (out of the area); without one it is destroyed.
     void setOnPanelClosed(std::function<void(DockPanel)> handler) { onPanelClosed_ = std::move(handler); }
     // A stack of the area (or of its floating windows) shows another panel: its id (the document the user went to).
@@ -296,8 +314,8 @@ public:
     static std::vector<std::string> panelsIn(std::string_view layout);
     // A floating window at `position` (the screen) of `size` (dips), with the panels of the group `layout` names, arranged
     // as it says (a floating area's saveLayout): a saved workspace's (Workspace.hpp). False when it names none of them, or
-    // there are no windows (no DockingHost).
-    bool restoreFloating(std::string_view layout, Point position, Size size);
+    // there are no windows (no DockingHost). `animated`: play the style's entrance, for a panel reopened by the user.
+    bool restoreFloating(std::string_view layout, Point position, Size size, bool animated = false);
 
     // ---- dragging a tab (DockTabs' tabs do it) ----
 
@@ -346,6 +364,7 @@ private:
     Widget* node() const;                   // its first child: the root of the tree
     // Its tree's least (each stack's, each split's), with its padding.
     Size leastSize() const override;
+    Size greatestSize(Size available = {unbounded, unbounded}) const override;
     DockTabs* firstTabs() const;
     DockingHost* host() const;
     // A host that places windows: windows follow the mouse, and a tab is looked for in all of them.
@@ -412,7 +431,9 @@ private:
     Rect indicatorTo_;
     Animation indicatorMove_{[this] { invalidatePaint(); }};
     Animation indicatorShown_{[this] { invalidatePaint(); }};
+    std::optional<Rect> vacantRoom() const;
     struct Guides {
+        std::optional<Rect> vacant;
         Widget* node = nullptr;             // the stack (or the center) under the mouse (none: only the edges' guides)
         std::optional<DockSide> hovered;
         bool center = true;                 // a stack the tab is not dragged from: the middle guide too
@@ -420,6 +441,7 @@ private:
     };
     std::optional<Guides> guides_;
     Widget* buttons_ = nullptr;             // a floating area's window buttons, over its node
+    std::function<void(const std::string&)> onPanelClosing_;
     std::function<void(DockPanel)> onPanelClosed_;
     std::function<void(const std::string&, std::vector<MenuItem>&)> onTabMenu_;
     std::function<void(DockTabs&, const std::string&)> onPanelShown_;

@@ -52,6 +52,29 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         return MAKELPARAM(p.x, p.y);
     };
     switch (message) {
+    case WM_SIZING: {
+        auto* rectangle = reinterpret_cast<RECT*>(lParam);
+        const float scale = window->scale();
+        RECT outer{}, clientArea{};
+        GetWindowRect(hwnd, &outer);
+        GetClientRect(hwnd, &clientArea);
+        const LONG borderWidth = outer.right - outer.left - clientArea.right;
+        const LONG borderHeight = outer.bottom - outer.top - clientArea.bottom;
+        const auto size = window->constrainedSize({(rectangle->right - rectangle->left - borderWidth) / scale,
+            (rectangle->bottom - rectangle->top - borderHeight) / scale});
+        const LONG width = static_cast<LONG>(std::ceil(size.width * scale)) + borderWidth;
+        const LONG height = static_cast<LONG>(std::ceil(size.height * scale)) + borderHeight;
+        const bool left = wParam == WMSZ_LEFT || wParam == WMSZ_TOPLEFT || wParam == WMSZ_BOTTOMLEFT;
+        const bool top = wParam == WMSZ_TOP || wParam == WMSZ_TOPLEFT || wParam == WMSZ_TOPRIGHT;
+        if (left) rectangle->left = rectangle->right - width;
+        else rectangle->right = rectangle->left + width;
+        if (top) rectangle->top = rectangle->bottom - height;
+        else rectangle->bottom = rectangle->top + height;
+        return TRUE;
+    }
+    case WM_SYSCOMMAND:
+        if (!window->maximizable() && (wParam & 0xfff0) == SC_MAXIMIZE) return 0;
+        break;
     case WM_NCHITTEST: {
         POINT p{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         ScreenToClient(hwnd, &p);
@@ -78,6 +101,7 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
     }
     case WM_NCLBUTTONDOWN:
     case WM_NCLBUTTONDBLCLK:
+        if (!window->maximizable() && wParam == HTCAPTION && message == WM_NCLBUTTONDBLCLK) return 0;
         if (wParam == HTMAXBUTTON) {
             SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, client());
             return 0;       // not the system's: it would maximize the window itself
@@ -151,6 +175,11 @@ SdlWindow::SdlWindow(SdlPlatform& platform, const WindowDesc& desc) : platform_(
     }
     if (desc.borderless && !desc.overlay)
         framed();
+#ifdef _WIN32
+    if (!desc.overlay && !desc.popupOf)
+        if (const auto hwnd = hwndOf(window_))
+            SetWindowSubclass(hwnd, frameProc, 1, reinterpret_cast<DWORD_PTR>(this));
+#endif
     platform_.windowCreated();
 }
 
@@ -164,8 +193,7 @@ void SdlWindow::framed() {
     DwmExtendFrameIntoClientArea(hwnd, &margins);
     // Windows 11 (where its corners can be asked for): its snap layouts over the maximize button
     const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_DEFAULT;
-    if (SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners)))
-        SetWindowSubclass(hwnd, frameProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners);
 #endif
 }
 
@@ -220,12 +248,24 @@ Size SdlWindow::size() const {
     return Size{pixels.width / s, pixels.height / s};
 }
 
+Size SdlWindow::constrainedSize(Size proposed) const {
+    return resizeConstraint_ ? resizeConstraint_(proposed) : proposed;
+}
+
 void SdlWindow::setSize(Size size) {
+    size = constrainedSize(size);
+    if (size == this->size()) return;
     GLW_EXPECTS(size.width > 0 && size.height > 0);
     const float f = dipsPerUnit(window_);
     SDL_SetWindowSize(window_, sizeInUnits(size.width, f), sizeInUnits(size.height, f));
     if (cornerRadius_ > 0)
         cutCorners();
+}
+
+void SdlWindow::setMaximumSize(Size size) {
+    const float f = dipsPerUnit(window_);
+    SDL_SetWindowMaximumSize(window_, std::isfinite(size.width) ? sizeInUnits(size.width, f) : 0,
+        std::isfinite(size.height) ? sizeInUnits(size.height, f) : 0);
 }
 
 void SdlWindow::setMinimumSize(Size size) {
@@ -361,6 +401,7 @@ void SdlWindow::minimize() {
 }
 
 void SdlWindow::maximize() {
+    if (!maximizable_) return;
     SDL_MaximizeWindow(window_);
 }
 
@@ -392,7 +433,7 @@ SDL_HitTestResult SDLCALL SdlWindow::hitTestCallback(SDL_Window* window, const S
     }
     switch (hit) {
     case HitArea::Client: return SDL_HITTEST_NORMAL;
-    case HitArea::Caption: return SDL_HITTEST_DRAGGABLE;
+    case HitArea::Caption: return self->maximizable_ ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
     case HitArea::ResizeTopLeft: return SDL_HITTEST_RESIZE_TOPLEFT;
     case HitArea::ResizeTop: return SDL_HITTEST_RESIZE_TOP;
     case HitArea::ResizeTopRight: return SDL_HITTEST_RESIZE_TOPRIGHT;

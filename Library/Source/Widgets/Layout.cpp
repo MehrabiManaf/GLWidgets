@@ -46,8 +46,11 @@ void arrangeInCell(Widget& child, const Rect& cell, bool rightToLeft) {
     // measured again for the room it really gets: a child measured with the length it wanted (a stack along it, a
     // splitter) may get less, and a wrapped text in it takes more lines then (the same room: the measure is kept)
     const Size wanted = child.measure(area.size());
-    const auto [x, width] = place(child.horizontalAlignment(), area.x, area.width, wanted.width, rightToLeft);
-    const auto [y, height] = place(child.verticalAlignment(), area.y, area.height, wanted.height, false);
+    auto [x, width] = place(child.horizontalAlignment(), area.x, area.width, wanted.width, rightToLeft);
+    auto [y, height] = place(child.verticalAlignment(), area.y, area.height, wanted.height, false);
+    const auto limit = child.maximumLayoutSize(area.size());
+    width = std::min(width, limit.width);
+    height = std::min(height, limit.height);
     child.arrange({x, y, width, height});
 }
 
@@ -82,7 +85,7 @@ Size StackLayout::leastSize(const Widget& widget) const {
             continue;
         ++count;
         const Insets m = child->margin();
-        const Size least = child->leastSize();
+        const Size least = child->minimumLayoutSize();
         const Size desired = child->desiredSize();
         const float own = vertical ? least.height : least.width;
         along += (child->stretch() > 0 ? own : std::max(own, vertical ? desired.height : desired.width)) + (vertical ? m.vertical() : m.horizontal());
@@ -101,12 +104,19 @@ void StackLayout::arrange(Widget& widget, const Rect& content) {
 
     const auto wanted = [&](const Widget* child) {
         const Insets m = child->margin();
-        return vertical ? child->desiredSize().height + m.vertical() : child->desiredSize().width + m.horizontal();
+        return vertical ? child->sizeHint().height + m.vertical() : child->sizeHint().width + m.horizontal();
     };
     const auto minimum = [&](const Widget* child) {
         const Insets m = child->margin();
-        const Size least = child->leastSize();
+        const Size least = child->minimumLayoutSize();
         return vertical ? least.height + m.vertical() : least.width + m.horizontal();
+    };
+    const auto weight = [&](const Widget* child) {
+        const auto policy = vertical ? child->verticalSizePolicy() : child->horizontalSizePolicy();
+        if (policy == SizePolicy::Fixed || policy == SizePolicy::Maximum) return 0.0f;
+        if (policy == SizePolicy::Expanding || policy == SizePolicy::MinimumExpanding || policy == SizePolicy::Ignored)
+            return std::max(1.0f, child->stretch());
+        return std::max(0.0f, child->stretch());
     };
     const float room = vertical ? content.height : content.width;
     float total = spacing_ * static_cast<float>(children.size() - 1), shares = 0;
@@ -114,13 +124,13 @@ void StackLayout::arrange(Widget& widget, const Rect& content) {
     for (const Widget* child : children) {
         lengths.push_back(wanted(child));
         total += lengths.back();
-        shares += std::max(0.0f, child->stretch());
+        shares += weight(child);
     }
     if (total <= room) {
         // what is left goes to the children that stretch; without one, it stays at the end
         const float left = room - total;
         for (std::size_t i = 0; i < children.size(); ++i)
-            lengths[i] += shares > 0 ? left * std::max(0.0f, children[i]->stretch()) / shares : 0.0f;
+            lengths[i] += shares > 0 ? left * weight(children[i]) / shares : 0.0f;
     } else {
         // too little room: the children that stretch give up length first, then the others, each in proportion to what it
         // has above its minimum size (a scroll area shrinks to the room, and scrolls)

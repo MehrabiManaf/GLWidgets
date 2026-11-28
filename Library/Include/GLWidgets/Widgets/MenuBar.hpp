@@ -55,6 +55,9 @@ private:
     std::optional<std::size_t> titleAt(Point point) const;
     const MenuBarStyle& style() const;
 
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+    Label* overflow_ = nullptr;
+    std::size_t overflowFrom_ = 0;
     std::vector<MenuItem> menus_;
     std::vector<Label*> titles_;
     std::vector<char> mnemonics_;

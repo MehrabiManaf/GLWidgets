@@ -211,7 +211,7 @@ TEST(whatFallsInComesFromInFrontAndIsWhereItIsAtTheEnd) {
 TEST(theSolidStyleIsDataTheWidgetsAlreadyKnow) {
     // its raised controls bricks and a camera nearer than the painter's own; Plastic and Metal use flat panel arrivals
     const Theme solid = Theme::dark(ThemeStyle::Solid);
-    CHECK(solid.reliefBricks.has_value() && solid.reliefBricks->bevel == 0 && solid.cameraDistance > 0 && solid.dock.landing.count() > 0);
+    CHECK(solid.reliefBricks.has_value() && solid.reliefBricks->bevel > 0 && solid.cameraDistance > 0 && solid.dock.landing.count() > 0);
     CHECK(themeStyleNamed("solid") == ThemeStyle::Solid);
     for (ThemeStyle other : {ThemeStyle::Studio, ThemeStyle::Fluid, ThemeStyle::Plain, ThemeStyle::Plastic, ThemeStyle::Metal}) {
         const Theme t = Theme::light(other);
@@ -221,7 +221,7 @@ TEST(theSolidStyleIsDataTheWidgetsAlreadyKnow) {
     }
     // Plastic's shapes and light, as Plastic is
     const Theme plastic = Theme::dark(ThemeStyle::Plastic);
-    CHECK(solid.button.bevel.relief == plastic.button.bevel.relief && solid.lighting.specular == plastic.lighting.specular);
+    CHECK(solid.button.bevel.relief > plastic.button.bevel.relief && solid.lighting.specular == plastic.lighting.specular);
     // blended toward it: its bricks are the target's (what is on or off is not mixed)
     CHECK(Theme::blend(plastic, solid, 0.3f).reliefBricks.has_value() && !Theme::blend(solid, plastic, 0.3f).reliefBricks);
 }

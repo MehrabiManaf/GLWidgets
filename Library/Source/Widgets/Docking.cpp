@@ -16,6 +16,7 @@
 #include <GLWidgets/Widgets/Menu.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 #include <GLWidgets/Widgets/WindowFrame.hpp>
+#include <GLWidgets/Widgets/ToolBar.hpp>
 
 #include <algorithm>
 #include <random>
@@ -88,6 +89,11 @@ public:
 
 protected:
     Size measureContent(Size available) override {
+        label_->setVisible(!owner_.compactToolbarHeader());
+        if (owner_.compactToolbarHeader()) {
+            setToolTip(owner_.panelTitle(index_));
+            return {12, owner_.style().tabHeight};
+        }
         const Size text = Widget::measureContent(available);
         return {text.width, std::max(text.height, owner_.style().tabHeight)};
     }
@@ -97,6 +103,12 @@ protected:
         const VisualState state{.hovered = hovered(), .pressed = pressed_ && hovered()};
         if (tabDropDepth(context.ui.theme.style, dropOffset()) > 0)
             dropMark_ = context.painter.mark();
+        if (owner_.compactToolbarHeader()) {
+            const auto color = hovered() ? s.text : s.mutedText;
+            for (float offset : {-2.0f, 2.0f})
+                context.painter.drawLine({size().width / 2 + offset, 9}, {size().width / 2 + offset, size().height - 9}, 1, color);
+            return;
+        }
         tabs::paintTab(context, s, size(), active_, state);
         label_->setColor(active_ || hovered() ? s.text : s.mutedText);
         if (closable_ && (hovered() || active_))
@@ -591,19 +603,38 @@ std::unique_ptr<Widget> buildNode(const json::Value& saved, std::map<std::string
         return node;
     }
     auto tabs = std::make_unique<DockTabs>();
+    std::vector<DockPanel> toolbarPanels;
     for (const json::Value& id : *saved.member("tabs")->array()) {
         const auto panel = panels.find(*id.string());
         if (panel == panels.end())
             continue;
-        tabs->add(std::move(panel->second));
+        auto* toolbar = dynamic_cast<ToolBar*>(panel->second.content.get());
+        if (toolbar && toolbar->wrapping()) toolbarPanels.push_back(std::move(panel->second));
+        else tabs->add(std::move(panel->second));
         panels.erase(panel);
+    }
+    if (!toolbarPanels.empty()) {
+        if (toolbarPanels.size() == 1 && tabs->count() == 0) tabs->add(std::move(toolbarPanels.front()));
+        else {
+            auto split = std::make_unique<DockSplit>(Orientation::Vertical);
+            for (auto& panel : toolbarPanels) {
+                auto isolated = std::make_unique<DockTabs>();
+                isolated->add(std::move(panel));
+                isolated->setTabBarHidden(barsHide);
+                isolated->setStretch(0.05f);
+                split->addChild(std::move(isolated));
+            }
+            if (tabs->count()) { tabs->setStretch(1); split->addChild(std::move(tabs)); }
+            split->setStretch(share);
+            return split;
+        }
     }
     if (tabs->count() == 0)
         return nullptr;
     tabs->setActive(std::min(static_cast<std::size_t>(std::max(0.0f, numberOf(saved.member("active"), 0))), tabs->count() - 1));
     const json::Value* hidden = saved.member("hidden");
-    if (const bool* yes = hidden ? std::get_if<bool>(&hidden->data) : nullptr; yes && *yes && barsHide)
-        tabs->setTabBarHidden(true);
+    if (const bool* yes = hidden ? std::get_if<bool>(&hidden->data) : nullptr)
+        tabs->setTabBarHidden(*yes && barsHide);
     tabs->setStretch(share);
     return tabs;
 }
@@ -699,18 +730,61 @@ std::size_t indexIn(const Widget& parent, const Widget& child) {
 
 // ---- stacks ----
 
+SizePolicy DockTabs::horizontalSizePolicy() const {
+    const auto own = Widget::horizontalSizePolicy();
+    return own != SizePolicy::Automatic || entries_.empty() ? own : entries_[active_].content->horizontalSizePolicy();
+}
+SizePolicy DockTabs::verticalSizePolicy() const {
+    const auto own = Widget::verticalSizePolicy();
+    return own != SizePolicy::Automatic || entries_.empty() ? own : entries_[active_].content->verticalSizePolicy();
+}
+Size DockTabs::sizeHint() const {
+    if (!toolbarOnly()) return Widget::sizeHint();
+    const auto* content = entries_[active_].content;
+    const auto hint = content->sizeHint();
+    const auto margin = content->margin();
+    return {hint.width + margin.horizontal() + 2, hint.height + margin.vertical() + barHeight() + 1};
+}
+
+bool DockTabs::toolbarOnly() const {
+    return !entries_.empty() && std::all_of(entries_.begin(), entries_.end(), [](const auto& entry) {
+        auto* toolbar = dynamic_cast<ToolBar*>(entry.content);
+        return toolbar && toolbar->wrapping();
+    });
+}
+
+bool DockTabs::compactToolbarHeader() const {
+    return toolbarOnly() && static_cast<ToolBar*>(entries_[active_].content)->dockedVertically();
+}
+
 Size DockTabs::leastSize() const {
-    Size least = minimumSize();
+    Size least = toolbarOnly() ? Size{36, 36} : minimumSize();
     for (const Entry& e : entries_) {
         if (!e.content)
             continue;
         // the panel under the bar, inside the stack's edge (a dip at its sides and bottom)
-        const Size panel = e.content->leastSize();
+        const Size panel = e.content->minimumLayoutSize();
         const Insets m = e.content->margin();
         least.width = std::max(least.width, panel.width + m.horizontal() + 2);
         least.height = std::max(least.height, panel.height + m.vertical() + barHeight() + 1);
     }
+    if (toolbarOnly() && title_) least.width = std::max(least.width, reserve_ + 80);
     return least;
+}
+
+Size DockTabs::greatestSize(Size available) const {
+    // A stack containing ordinary panels keeps its normal freedom to resize.
+    if (entries_.empty()) return maximumSize();
+    Size limit{0, 0};
+    for (const auto& entry : entries_) {
+        auto* toolbar = dynamic_cast<ToolBar*>(entry.content);
+        if (!toolbar || !toolbar->wrapping()) return maximumSize();
+        const auto margin = toolbar->margin();
+        const auto size = toolbar->greatestSize({std::max(0.0f, available.width - margin.horizontal() - 2), std::max(0.0f, available.height - margin.vertical() - barHeight() - 1)});
+        limit.width = std::max(limit.width, size.width + margin.horizontal() + 2);
+        limit.height = std::max(limit.height, size.height + margin.vertical() + barHeight() + 1);
+    }
+    return {std::min(limit.width, maximumSize().width), std::min(limit.height, maximumSize().height)};
 }
 
 DockTabs::DockTabs() {
@@ -753,6 +827,12 @@ std::optional<std::size_t> DockTabs::indexOf(std::string_view id) const {
 }
 
 void DockTabs::add(DockPanel panel, std::size_t index) {
+    const auto* toolbar = dynamic_cast<ToolBar*>(panel.content.get());
+    if (!entries_.empty() && (toolbarOnly() || (toolbar && toolbar->wrapping())))
+        if (auto* dock = area()) {
+            dock->addPanel(std::move(panel), this, DockSide::Bottom);
+            return;
+        }
     index = std::min(index, entries_.size());
     std::unique_ptr<Widget> content = panel.content ? std::move(panel.content) : std::make_unique<Widget>();
     Widget& shown = addChild(std::move(content));
@@ -762,6 +842,7 @@ void DockTabs::add(DockPanel panel, std::size_t index) {
         setTabBarHidden(false);     // its tabs: to choose between them
     rebuildBar();
     setActive(index);
+    if (toolbarOnly() && !(area() && area()->floating())) setTabBarHidden(true);
 }
 
 DockPanel DockTabs::take(std::size_t index) {
@@ -897,7 +978,12 @@ void DockTabs::arrive(const Widget& target, std::chrono::milliseconds duration, 
         if (fromBehind) {
             constexpr RisingMotion motions[]{RisingMotion::FromBehind, RisingMotion::Pop, RisingMotion::Turn, RisingMotion::Bank,
                                              RisingMotion::Fan, RisingMotion::LiftWave};
-            risingMotion_ = motions[randomWay(static_cast<int>(std::size(motions)))];
+            if (toolbarOnly()) {
+                constexpr RisingMotion controls[]{RisingMotion::Fan, RisingMotion::LiftWave};
+                risingMotion_ = controls[randomWay(static_cast<int>(std::size(controls)))];
+            } else {
+                risingMotion_ = motions[randomWay(static_cast<int>(std::size(motions)))];
+            }
         } else if (ui->theme.style == ThemeStyle::Solid) {
             constexpr LandingMotion motions[]{LandingMotion::Cascade, LandingMotion::Gather, LandingMotion::Rain,
                                                LandingMotion::Rain, LandingMotion::FallingLeaves, LandingMotion::FallingLeaves};
@@ -966,14 +1052,16 @@ std::optional<Arrival> DockTabs::arrivalFor(const Widget& target) const {
     Arrival motion{landing_.value(), fromBehind_, from_, landingMotion_, risingMotion_};
     const UiContext* ui = context();
     motion.transition = ui ? ui->theme.dock.transition : DockTransition::Standard;
-    // Cascade stages the stack body, tab and controls from a single paint pass.
-    if (&target == this && !fromBehind_ && landingMotion_ == LandingMotion::Cascade)
+    const bool toolbar = toolbarOnly();
+    // Ordinary stacks keep the single cascading pass. Toolbar buttons and fields
+    // travel individually, including when their stack uses Cascade in Solid.
+    if (&target == this && !toolbar && !fromBehind_ && landingMotion_ == LandingMotion::Cascade)
         return motion;
     const bool solidRisingControls = ui && ui->theme.style == ThemeStyle::Solid && fromBehind_ &&
                                     (risingMotion_ == RisingMotion::Fan || risingMotion_ == RisingMotion::LiftWave);
     if (motion.transition == DockTransition::Standard && ui && ui->theme.dock.variedArrivals &&
-        (ui->theme.style != ThemeStyle::Solid || solidRisingControls) &&
-        (!fromBehind_ || risingMotion_ == RisingMotion::Fan || risingMotion_ == RisingMotion::LiftWave))
+        (toolbar || ui->theme.style != ThemeStyle::Solid || solidRisingControls) &&
+        (toolbar || !fromBehind_ || risingMotion_ == RisingMotion::Fan || risingMotion_ == RisingMotion::LiftWave))
         motion.controls = &controlBounds_;
     return motion;
 }
@@ -987,7 +1075,7 @@ void DockTabs::rebuildTools() {
         tools_->add(std::make_unique<DockToolButton>(button.icon, button.onClick));
     // the float button, where there are windows to float in (not on a stack whose documents stay in it)
     const UiContext* ui = context();
-    if (!ui || !ui->docking)
+    if (!ui || !ui->docking || entries_.size() <= 1)
         return;
     if (const DockArea* a = area(); a && a->centerFixed() && a->centerStack() == this)
         return;
@@ -1030,6 +1118,7 @@ void DockTabs::rebuildBar() {
 }
 
 Size DockTabs::measureContent(Size available) {
+    tools_->setPadding(compactToolbarHeader() ? Insets{} : Insets{2, 0, 4, 0});
     const float bar = barHeight();
     bar_->measure({available.width, style().tabHeight});
     tools_->measure({unbounded, style().tabHeight});
@@ -1049,13 +1138,13 @@ void DockTabs::arrangeContent(const Rect& content) {
     // coming back, it slides up out of the stack (cut by it)
     const float reserve = std::min(reserve_, content.width);
     const Rect line{reserveLeft_ ? content.x + reserve : content.x, content.y - (full - bar), content.width - reserve, full};
-    const float tools = std::min(tools_->measure({unbounded, full}).width, line.width);
+    const float tools = std::min(tools_->measure({unbounded, full}).width, compactToolbarHeader() ? std::max(0.0f, line.width - 12) : line.width);
     arrangeInCell(*tools_, {rtl ? line.x : line.right() - tools, line.y, tools, full}, rtl);
     // a window's title keeps a little room after its tabs, to drag the window by
     const float grip = title_ ? std::min(titleGrip, line.width - tools) : 0.0f;
     // a raised stack's tabs: the first after its rounded corner (a folder's tab off it), not over it
     const DockStyle& s = style();
-    const float lead = s.islandBevel.relief > 0 ? std::min(s.cornerRadius + s.islandBevel.roundness + 2, line.width / 4) : 0.0f;
+    const float lead = !compactToolbarHeader() && s.islandBevel.relief > 0 ? std::min(s.cornerRadius + s.islandBevel.roundness + 2, line.width / 4) : 0.0f;
     const float tabs = std::max(0.0f, line.width - tools - grip - lead);
     arrangeInCell(*bar_, {rtl ? line.right() - lead - tabs : line.x + lead, line.y, tabs, full}, rtl);
     // the panel inside the stack's edge (drawn under it: what reaches its side or bottom would cover it)
@@ -1118,6 +1207,9 @@ void DockTabs::setTabBarHidden(bool hidden) {
     hidden = hidden && entries_.size() == 1 && !(a && a->floating());
     if (hidden == barHidden_)
         return;
+    if (entries_.size() == 1 && size().height > 0)
+        if (auto* toolbar = dynamic_cast<ToolBar*>(entries_[0].content); toolbar && toolbar->wrapping())
+            toolbarHeight_ = size().height - barHeight();
     barHidden_ = hidden;
     cornerHovered_ = false;
     cornerGrown_.set(0);
@@ -1130,6 +1222,18 @@ void DockTabs::setTabBarHidden(bool hidden) {
 }
 
 void DockTabs::barStepped() {
+    if (toolbarHeight_) {
+        const float delta = *toolbarHeight_ + barHeight() - size().height;
+        Widget* pane = this;
+        while (auto* split = dynamic_cast<Splitter*>(pane->parent())) {
+            if (split->orientation() == Orientation::Vertical) {
+                split->resizePane(*pane, pane->size().height + delta);
+                break;
+            }
+            pane = split;
+        }
+        if (!barShown_.running()) toolbarHeight_.reset();
+    }
     if (barHidden_ && !barShown_.running() && barShown_.value() <= 0) {
         bar_->setVisible(false);    // gone: out of the way of the mouse and the focus
         tools_->setVisible(false);
@@ -1408,9 +1512,24 @@ std::vector<std::string> DockArea::panelIds() const {
     return ids;
 }
 
+DockTabs& DockArea::addToolBar(std::string id, LocalizedText title, std::unique_ptr<ToolBar> toolbar, Widget* nextTo, DockSide side, float share, bool closable) {
+    GLW_EXPECTS(toolbar);
+    toolbar->setWrapping(true);
+    return addPanel({.id = std::move(id), .title = std::move(title), .content = std::move(toolbar), .closable = closable, .scope = scope_}, nextTo, side, share);
+}
+
 DockTabs& DockArea::addPanel(DockPanel panel, Widget* nextTo, DockSide side, float share) {
     GLW_EXPECTS(panel.scope == scope_);     // a panel goes only into areas of its scope
     auto* stack = dynamic_cast<DockTabs*>(nextTo);
+    const auto* toolbar = dynamic_cast<ToolBar*>(panel.content.get());
+    if (side == DockSide::Center) {
+        DockTabs* destination = stack ? stack : firstSideTabs();
+        if (destination && (destination->toolbarOnly() || (toolbar && toolbar->wrapping()))) {
+            nextTo = destination;
+            stack = destination;
+            side = DockSide::Bottom;
+        }
+    }
     GLW_EXPECTS(!nextTo || stack || (center_ && nextTo == center_));
     DockArea* owner = nextTo ? enclosingArea(*nextTo) : this;
     const bool instantTab = side == DockSide::Center && !panel.animatePageChange && stack;
@@ -1529,18 +1648,27 @@ std::unique_ptr<Widget> DockArea::removePanel(std::string_view id) {
     return std::move(panel.content);
 }
 
+DockTabs& DockArea::reopenPanel(DockPanel panel) {
+    GLW_EXPECTS(panel.scope == scope_);
+    DockTabs& tabs = placeBack(std::move(panel));
+    if (tabs.toolbarOnly()) tabs.rise();
+    return tabs;
+}
+
 void DockArea::closePanel(std::string_view id) {
     auto close = [this, id = std::string(id)] {
         DockTabs* tabs = tabsOf(id);
         if (!tabs)
             return;
+        DockArea* handling = group_->home ? group_->home : this;
+        if (handling->onPanelClosing_) handling->onPanelClosing_(id);
+        if (!tabs->area()->floating()) rememberPlace(*tabs, id);
         DockArea* from = tabs->area();
         from->beginReflow(tabs->style().rising);
         DockPanel panel = tabs->take(*tabs->indexOf(id));
         prune(*tabs);
         from->closeIfEmpty();
         // the home's handler, for a panel of a floating window too
-        DockArea* handling = group_->home ? group_->home : this;
         if (handling->onPanelClosed_)
             handling->onPanelClosed_(std::move(panel));
     };
@@ -1553,7 +1681,25 @@ void DockArea::closePanel(std::string_view id) {
 void DockArea::move(const std::string& id, Widget& target, DockSide side, bool raise, float share) {
     DockTabs* source = tabsOf(id);
     auto* stack = dynamic_cast<DockTabs*>(&target);
-    if (!source || (side == DockSide::Center && (!stack || stack == source)))
+    auto* emptyArea = dynamic_cast<DockArea*>(&target);
+    if (source && emptyArea && emptyArea->vacantRoom() && side == DockSide::Center) {
+        auto* from = source->area();
+        const auto* targetRoot = target.root();
+        const auto room = *emptyArea->vacantRoom();
+        auto panel = source->take(*source->indexOf(id));
+        DockSide edge = DockSide::Center;
+        if (emptyArea->node()) {
+            const bool narrow = room.width < emptyArea->size().width * 0.75f;
+            edge = narrow ? ((room.center().x > emptyArea->size().width / 2) != emptyArea->rightToLeft() ? DockSide::End : DockSide::Start) :
+                (room.center().y > emptyArea->size().height / 2 ? DockSide::Bottom : DockSide::Top);
+        }
+        emptyArea->addPanel(std::move(panel), nullptr, edge, 0.8f);
+        prune(*source);
+        from->closeIfEmpty();
+        if (auto* h = group_->host; raise && h && targetRoot && targetRoot != root()) h->raiseWindow(*targetRoot);
+        return;
+    }
+    if (!source || (side == DockSide::Center && (!stack || stack == source || stack->toolbarOnly() || source->toolbarOnly())))
         return;
     if (stack == source && source->count() == 1)
         return;             // beside itself: where it is
@@ -1865,23 +2011,45 @@ void DockArea::onStyleChanged() {
     makeButtons();
 }
 
+bool DockArea::maximizable() const {
+    if (!floating_ || !node()) return true;
+    bool onlyToolbars = true;
+    forEachTabs(*const_cast<Widget*>(node()), [&](const DockTabs& tabs) { onlyToolbars = onlyToolbars && tabs.toolbarOnly(); });
+    return !onlyToolbars;
+}
+
 void DockArea::makeButtons() {
     const UiContext* ui = context();
     if (!floating_ || !ui)
         return;
     const bool atStart = ui->theme.frame.buttonsAtStart;
-    if (buttons_ && atStart == (static_cast<const WindowButton&>(*buttons_->children().front()).kind() == WindowButtonKind::Close))
-        return;
-    if (buttons_)
-        removeChild(*buttons_);
+    const auto order = !maximizable() ? std::vector{WindowButtonKind::Close} :
+        atStart ? std::vector{WindowButtonKind::Close, WindowButtonKind::Maximize} :
+            std::vector{WindowButtonKind::Maximize, WindowButtonKind::Close};
+    if (buttons_ && buttons_->children().size() == order.size()) {
+        bool same = true;
+        for (std::size_t i = 0; i < order.size(); ++i)
+            same = same && static_cast<const WindowButton&>(*buttons_->children()[i]).kind() == order[i];
+        if (same) return;
+    }
+    if (buttons_) removeChild(*buttons_);
     auto buttons = std::make_unique<Widget>();
     buttons->setLayout(std::make_unique<StackLayout>(Orientation::Horizontal));
-    buttons->setHitTestVisible(false);      // between them, the bar under them
-    // the order of the system (TitleBar); a tool window is not minimized on its own
-    for (WindowButtonKind kind : atStart ? std::vector{WindowButtonKind::Close, WindowButtonKind::Maximize}
-                                         : std::vector{WindowButtonKind::Maximize, WindowButtonKind::Close})
-        buttons->add(std::make_unique<WindowButton>(kind));
+    buttons->setHitTestVisible(false);
+    for (auto kind : order) buttons->add(std::make_unique<WindowButton>(kind));
     buttons_ = &addChild(std::move(buttons));       // last: over the node
+}
+
+Size DockArea::greatestSize(Size available) const {
+    if (!floating_) return maximumSize();
+    const auto* tree = node();
+    if (!tree) return maximumSize();
+    const auto inset = padding();
+    const auto margin = tree->margin();
+    const auto limit = tree->greatestSize({std::max(0.0f, available.width - inset.horizontal() - margin.horizontal()),
+        std::max(0.0f, available.height - inset.vertical() - margin.vertical())});
+    return {std::min(maximumSize().width, limit.width + inset.horizontal() + margin.horizontal()),
+        std::min(maximumSize().height, limit.height + inset.vertical() + margin.vertical())};
 }
 
 Size DockArea::leastSize() const {
@@ -1971,10 +2139,16 @@ void DockArea::reflowStepped() {
 }
 
 void DockArea::arrangeContent(const Rect& content) {
+    makeButtons();
     const bool rtl = rightToLeft();
     Widget* n = node();
-    if (n)
-        arrangeInCell(*n, paneCell(*n, content), rtl);
+    if (n) {
+        auto cell = content;
+        const auto hint = n->sizeHint();
+        if (!floating_ && n->horizontalSizePolicy() == SizePolicy::Preferred) cell.width = std::min(cell.width, std::max(n->leastSize().width, hint.width));
+        if (!floating_ && n->verticalSizePolicy() == SizePolicy::Preferred) cell.height = std::min(cell.height, std::max(n->leastSize().height, hint.height));
+        arrangeInCell(*n, paneCell(*n, cell), rtl);
+    }
     if (!buttons_)
         return;
     // the buttons at the top, at the side of the system (mirrored with the direction), as high as a tab bar
@@ -2017,6 +2191,8 @@ void DockArea::onWindowClosing() {
     DockArea* handling = group_->home ? group_->home : to;
     while (DockTabs* tabs = firstTabs()) {
         while (tabs->count() > 0) {
+            if (floating_ && tabs->entries_[0].closable && handling->onPanelClosed_ && handling->onPanelClosing_)
+                handling->onPanelClosing_(tabs->panelId(0));
             DockPanel panel = tabs->take(0);
             if (floating_ && panel.closable && handling->onPanelClosed_)
                 handling->onPanelClosed_(std::move(panel));
@@ -2133,6 +2309,7 @@ void DockArea::onMouse(MouseEvent& event) {
             return;     // where the system places windows, it moves them by their title itself
         event.handled = true;
         if (window && event.clicks == 2) {
+            if (!maximizable()) { event.handled = true; return; }
             if (UiHost* h = root() ? root()->host() : nullptr)
                 h->toggleMaximizeWindow();
             return;
@@ -2271,6 +2448,29 @@ void DockArea::dragTo(Point point) {
     showDrop(over, at, shown);
 }
 
+std::optional<Rect> DockArea::vacantRoom() const {
+    if (center_) return std::nullopt;
+    Rect room{0, 0, size().width, size().height};
+    const auto* tree = node();
+    if (!tree) return room;
+    bool toolsOnly = true;
+    forEachTabs(*const_cast<Widget*>(tree), [&](const DockTabs& tabs) { toolsOnly = toolsOnly && tabs.toolbarOnly(); });
+    if (!toolsOnly) return std::nullopt;
+    forEachTabs(*const_cast<Widget*>(tree), [&](const DockTabs& tabs) {
+        const auto at = mapFromRoot(tabs.mapToRoot({}));
+        const Rect occupied{at.x, at.y, tabs.size().width, tabs.size().height};
+        if (occupied.right() <= room.x || occupied.x >= room.right() || occupied.bottom() <= room.y || occupied.y >= room.bottom()) return;
+        const Rect pieces[]{
+            {room.x, room.y, room.width, std::max(0.0f, occupied.y - room.y)},
+            {room.x, occupied.bottom(), room.width, std::max(0.0f, room.bottom() - occupied.bottom())},
+            {room.x, room.y, std::max(0.0f, occupied.x - room.x), room.height},
+            {occupied.right(), room.y, std::max(0.0f, room.right() - occupied.right()), room.height}
+        };
+        room = *std::max_element(std::begin(pieces), std::end(pieces), [](Rect a, Rect b) { return a.width * a.height < b.width * b.height; });
+    });
+    return room.width >= 32 && room.height >= 32 ? std::optional<Rect>(room) : std::nullopt;
+}
+
 void DockArea::showDrop(const UiRoot* over, Point at, DockArea* shown) {
     auto [node, area] = over ? nodeAt(*over, at) : std::pair<Widget*, DockArea*>{};
     if (shown && shown != area)
@@ -2285,12 +2485,30 @@ void DockArea::showDrop(const UiRoot* over, Point at, DockArea* shown) {
         return;
     }
 
+    const auto vacant = area->vacantRoom();
+    const auto inArea = area->mapFromRoot(at);
+    const auto edges = {DockSide::Start, DockSide::End, DockSide::Top, DockSide::Bottom};
+    const bool onEdge = area->node() && std::any_of(edges.begin(), edges.end(), [&](DockSide side) {
+        return edgeGuide(area->size(), area->rightToLeft(), side).contains(inArea);
+    });
+    if (vacant && !onEdge && (!node || !area->node()) && vacant->contains(inArea)) {
+        const auto local = area->mapFromRoot(at);
+        const bool center = guideIn(*vacant, area->rightToLeft(), DockSide::Center).contains(local);
+        area->guides_.emplace();
+        area->guides_->node = area;
+        area->guides_->vacant = vacant;
+        area->guides_->center = true;
+        area->guides_->hovered = center ? std::optional<DockSide>(DockSide::Center) : std::nullopt;
+        area->indicator_ = center ? vacant : std::nullopt;
+        drag_->target = center ? area : nullptr;
+        drag_->side = DockSide::Center;
+        drag_->shownArea = area;
+        area->invalidatePaint();
+        return;
+    }
+
     // the guides at the area's edges: on one, along that edge of all of it (on a stack's tabs: into the stack, first)
-    const auto* barOf = dynamic_cast<const DockTabs*>(node);
-    const Point onNode = node ? node->mapFromRoot(at) : Point{};
-    const bool onBar = barOf && onNode.y >= 0 && onNode.y < barOf->barHeight() && onNode.x >= 0 && onNode.x < barOf->size().width;
-    if (area->node() && !onBar) {
-        const Point inArea = area->mapFromRoot(at);
+    if (area->node()) {
         const bool areaRtl = area->rightToLeft();
         for (DockSide s : {DockSide::Start, DockSide::End, DockSide::Top, DockSide::Bottom}) {
             if (!edgeGuide(area->size(), areaRtl, s).contains(inArea))
@@ -2312,6 +2530,7 @@ void DockArea::showDrop(const UiRoot* over, Point at, DockArea* shown) {
 
     // the guides of the stack (or of the center); on one of them (or on the stack's tabs), where the tab would go
     auto* tabs = dynamic_cast<DockTabs*>(node);
+    if (tabs && tabs->toolbarOnly()) node = nullptr;
     const bool own = tabs && tabs == drag_->source && !drag_->window;
     if (own && tabs->count() <= drag_->ids.size())
         node = nullptr;         // all its tabs dragged: nothing they could do there
@@ -2329,7 +2548,7 @@ void DockArea::showDrop(const UiRoot* over, Point at, DockArea* shown) {
     if (tabs && local.y >= 0 && local.y < bar && local.x >= 0 && local.x < tabs->size().width)
         side = DockSide::Center;
     // a center takes a tab on its sides only; a fixed center's stack takes none in it
-    const bool middle = tabs && !own && !area->fixedStack(tabs);
+    const bool middle = tabs && !own && !area->fixedStack(tabs) && !tabs->toolbarOnly() && !(drag_->source && drag_->source->toolbarOnly());
     for (DockSide s : {DockSide::Center, DockSide::Start, DockSide::End, DockSide::Top, DockSide::Bottom}) {
         if ((s != DockSide::Center || middle) && guideOf(*node, s).contains(local))
             side = s;
@@ -2492,12 +2711,16 @@ void DockArea::paintOver(PaintContext& context) {
         bool rtl;
     };
     std::vector<Shown> shownGuides;
+    const bool empty = !node() && !center_;
     for (DockSide side : {DockSide::Start, DockSide::End, DockSide::Top, DockSide::Bottom})
-        shownGuides.push_back({edgeGuide(size(), rightToLeft(), side), side, guides_->edge == side, rightToLeft()});
-    if (const Widget* node = guides_->node; node && !guides_->edge) {
+        if (!empty) shownGuides.push_back({edgeGuide(size(), rightToLeft(), side), side, guides_->edge == side, rightToLeft()});
+    if (guides_->vacant) {
+        shownGuides.push_back({guideIn(*guides_->vacant, rightToLeft(), DockSide::Center), DockSide::Center,
+            guides_->hovered == DockSide::Center, rightToLeft()});
+    } else if (const Widget* node = guides_->node; node && !guides_->edge) {
         const Point offset = node->mapToRoot({}) - mapToRoot({});
         for (DockSide side : {DockSide::Center, DockSide::Start, DockSide::End, DockSide::Top, DockSide::Bottom}) {
-            if (side == DockSide::Center && !guides_->center)
+            if ((side == DockSide::Center && !guides_->center) || (empty && side != DockSide::Center))
                 continue;
             const Rect local = guideOf(*node, side);
             shownGuides.push_back({{local.x + offset.x, local.y + offset.y, local.width, local.height}, side, guides_->hovered == side,
@@ -2546,7 +2769,7 @@ std::vector<std::string> DockArea::panelsIn(std::string_view layout) {
     return ids;
 }
 
-bool DockArea::restoreFloating(std::string_view layout, Point position, Size size) {
+bool DockArea::restoreFloating(std::string_view layout, Point position, Size size, bool animated) {
     DockingHost* h = host();
     if (!h || !root())
         return false;
@@ -2568,6 +2791,7 @@ bool DockArea::restoreFloating(std::string_view layout, Point position, Size siz
         return false;
     area->restoreLayout(layout);
     LocalizedText title = area->firstTabs()->panelTitle(0);
+    DockArea* restored = area.get();
     DockArea* home = homeFor();
     h->openWindow({.title = std::move(title),
                    .content = std::move(area),
@@ -2578,6 +2802,8 @@ bool DockArea::restoreFloating(std::string_view layout, Point position, Size siz
                    .titleBar = false});
     if (home)
         home->showFloating(home->visibleInTree());      // hidden with its major tab, when that is not shown
+    if (animated)
+        forEachTabs(*restored->node(), [](DockTabs& tabs) { tabs.rise(); });
     return true;
 }
 

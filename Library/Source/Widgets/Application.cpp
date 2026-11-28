@@ -849,6 +849,14 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
     } else {
         root_.setContent(std::move(content));
     }
+    window_->setResizeConstraint([this](Size proposed) {
+        const auto* content = root_.content();
+        if (!content) return proposed;
+        const auto minimum = content->minimumLayoutSize();
+        const auto maximum = content->maximumLayoutSize(proposed);
+        return Size{std::clamp(proposed.width, minimum.width, std::max(minimum.width, maximum.width)),
+            std::clamp(proposed.height, minimum.height, std::max(minimum.height, maximum.height))};
+    });
     root_.setSize(window_->size());
     root_.setScale(window_->scale());
     if (!overlay)
@@ -988,6 +996,7 @@ Window& Window::base() {
 }
 
 Window::~Window() {
+    window_->setResizeConstraint(nullptr);
     window_->setHitTest(nullptr);       // it asks the root, which goes first
 }
 
@@ -1074,7 +1083,8 @@ void Window::keepLeast() {
     if (popup_ || tooltip_)
         return;
     const Widget* content = root_.content();
-    Size least = content ? content->leastSize() : Size{};
+    window_->setMaximizable(!content || content->maximizable());
+    Size least = content ? content->minimumLayoutSize() : Size{};
     if (content) {
         least.width += content->margin().horizontal();
         least.height += content->margin().vertical();
@@ -1084,10 +1094,24 @@ void Window::keepLeast() {
     if (screen.width > 0 && screen.height > 0)
         least = {std::min(least.width, screen.width), std::min(least.height, screen.height)};
     least = {std::ceil(least.width), std::ceil(least.height)};
-    if (least == least_)
-        return;
-    least_ = least;
-    window_->setMinimumSize(least);
+    if (least.width > greatest_.width || least.height > greatest_.height) {
+        window_->setMaximumSize({unbounded, unbounded});
+        greatest_ = {unbounded, unbounded};
+    }
+    if (least != least_) {
+        least_ = least;
+        window_->setMinimumSize(least);
+    }
+    Size greatest = content ? content->maximumLayoutSize(root_.size()) : Size{unbounded, unbounded};
+    greatest.width = std::ceil(std::max(least.width, greatest.width));
+    greatest.height = std::ceil(std::max(least.height, greatest.height));
+    if (greatest != greatest_) {
+        greatest_ = greatest;
+        window_->setMaximumSize(greatest);
+    }
+    const auto size = window_->size();
+    const Size bounded{std::min(size.width, greatest.width), std::min(size.height, greatest.height)};
+    if (bounded != size) window_->setSize(bounded);
 }
 
 void Window::saveImage(std::string path, std::function<void(const std::string& error)> done) {
@@ -1105,6 +1129,7 @@ bool Window::fullScreen() const {
 }
 
 void Window::toggleMaximizeWindow() {
+    if (root_.content() && !root_.content()->maximizable()) return;
     if (window_->state() == platform::WindowState::Maximized)
         window_->restore();
     else

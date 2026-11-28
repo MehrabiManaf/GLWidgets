@@ -69,6 +69,8 @@ private:
 class GLW_EXPORT WindowFrame : public Widget {
 public:
     explicit WindowFrame(std::unique_ptr<Widget> content = nullptr);
+    bool maximizable() const override { return !content_ || content_->maximizable(); }
+    Size greatestSize(Size available = {unbounded, unbounded}) const override;
 
     TitleBar& titleBar() { return *titleBar_; }
     void setContent(std::unique_ptr<Widget> content);

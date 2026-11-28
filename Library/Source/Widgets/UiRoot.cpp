@@ -9,9 +9,11 @@
 #include <GLWidgets/Widgets/DockingHost.hpp>
 #include <GLWidgets/Widgets/Label.hpp>
 #include <GLWidgets/Widgets/Layout.hpp>
+#include <GLWidgets/Widgets/ToolBar.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 #include <variant>
 
@@ -290,7 +292,16 @@ void placeControl(paint::Painter& painter, const paint::Painter::Mark& mark, con
     const Point center = box.center();
     const float column = std::clamp((center.x - panel.x) / panel.width, 0.0f, 1.0f);
     const float row = std::clamp((center.y - panel.y) / panel.height, 0.0f, 1.0f);
-    const float order = box == panel ? 0.0f : 0.72f * row + 0.28f * column;
+    float order = box == panel ? 0.0f : 0.72f * row + 0.28f * column;
+    if (dynamic_cast<const ToolBar*>(widget.parent())) {
+        // Stable during the transition, independent of the toolbar's aspect ratio.
+        // Scatter the short delays so a horizontal row does not move as one strip.
+        auto seed = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&widget) >> 4);
+        seed = (seed ^ (seed >> 16)) * 0x7feb352du;
+        seed = (seed ^ (seed >> 15)) * 0x846ca68bu;
+        seed ^= seed >> 16;
+        order = static_cast<float>(seed & 0xffffu) / 65535.0f;
+    }
     const float t = std::clamp((motion.progress - 0.24f * order) / 0.76f, 0.0f, 1.0f);
     if (t >= 1)
         return;

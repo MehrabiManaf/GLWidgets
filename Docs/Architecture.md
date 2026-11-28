@@ -309,6 +309,15 @@ The widget layer is the face of the library, so it lives in `glw` itself (`glw::
   handler marks it handled. A widget handling a mouse press gets every mouse event until the buttons are released. Hover is
   tracked on the whole path, so a button knows the mouse is over its label. Keys go to the focus. A press gives the focus
   to the nearest focusable widget, and Tab / Shift+Tab move it in tree order.
+- **Size policies** apply independently to width and height through
+  `Widget::setSizePolicy(horizontal, vertical)`. `Automatic` keeps the existing stretch rules.
+  `Fixed` uses the size hint as both bounds. `Minimum` uses it as the lower bound,
+  `Maximum` as the upper bound, and `MinimumExpanding` combines a lower bound with expansion.
+  `Preferred` starts at the hint while `Expanding` receives spare room. `Ignored` disregards the hint.
+  Explicit minimum and maximum constraints still apply. Splitters propagate policies through nested groups
+  and can redistribute a handle drag across later panes. Dock toolbars prefer their current thickness,
+  expand along their length and keep those defaults through `DockArea::addToolBar`.
+
 - **Retained, invalidated:** a widget marks the layout or the paint as needed (`invalidateLayout`, `invalidatePaint`), and
   a window is laid out and drawn only then. For now, a window that needs it is laid out and painted whole. Doing it per
   widget is an optimization for later.

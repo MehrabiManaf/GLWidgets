@@ -65,6 +65,31 @@ struct Menued {
 
 } // namespace
 
+TEST(lightMenuUsesOriginalArtworkUntilTheRowIsHighlighted) {
+    IconAtlas atlas(1, 256);
+    auto& ui = tests::testContext();
+    const Theme oldTheme = ui.theme;
+    auto* oldIcons = ui.icons;
+    ui.theme = Theme::light();
+    ui.icons = &atlas;
+    {
+        Menued m;
+        const Icon icon = Icon::fromSvg(R"(<svg viewBox="0 0 16 16"><rect width="16" height="16" fill="#e3e9f2"/></svg>)");
+        showContextMenu(*m.content, {0, 0}, {{.text = "New", .icon = icon}});
+        UiRoot& popup = m.popup(0);
+        paint::DrawList list;
+        popup.paint(list);
+        atlas.clearDirty();
+        atlas.image(icon, 16, 16);
+        CHECK(atlas.dirty().empty()); // the first paint used the original colors
+        popup.dispatch(platform::MouseMoved{1, {30, itemY(0)}});
+        popup.paint(list);
+        CHECK(!atlas.dirty().empty()); // the highlighted row uses its own variant
+    }
+    ui.icons = oldIcons;
+    ui.theme = oldTheme;
+}
+
 TEST(aMenuTriggersAnItemByTheMouseAndCloses) {
     Menued m;
     bool closed = false;

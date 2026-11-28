@@ -126,6 +126,10 @@ public:
     virtual void setFullScreen(bool fullScreen) { (void)fullScreen; }
     // The least the user can resize it to (dips; none: 0 by 0).
     virtual void setMinimumSize(Size size) { (void)size; }
+    // Infinity removes the limit on that axis.
+    virtual void setMaximumSize(Size size) { (void)size; }
+    virtual void setResizeConstraint(std::function<Size(Size)> constraint) { (void)constraint; }
+    virtual void setMaximizable(bool enabled) { (void)enabled; }
     virtual bool fullScreen() const { return false; }
 
     // What each point of a borderless window is. None (the default): all of it is client area.

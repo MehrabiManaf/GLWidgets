@@ -11,6 +11,7 @@
 #include <GLWidgets/Widgets/Bevel.hpp>
 #include <GLWidgets/Widgets/Theme.hpp>
 #include <GLWidgets/Widgets/Widget.hpp>
+#include <GLWidgets/Widgets/Layout.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -28,6 +29,7 @@ public:
     explicit ToolButton(std::shared_ptr<Action> action, bool showText = false);
     ~ToolButton() override;
 
+    Size leastSize() const override;
     const std::shared_ptr<Action>& action() const { return action_; }
     // Its size (as high as it is wide, without a text) and its icon's, in dips, other than its toolbar's (ToolBarStyle): a
     // smaller button in a panel's header. None: the style's.
@@ -43,6 +45,8 @@ protected:
     void onLanguageChanged() override;
 
 private:
+    friend class ToolBar;
+    Size sizeForButton(float button, float iconSide) const;
     void update();                          // from its action
     const ToolBarStyle& style() const;
 
@@ -63,6 +67,16 @@ private:
 class GLW_EXPORT ToolBar : public Widget {
 public:
     ToolBar();
+    void setOrientation(Orientation orientation);
+    void setWrapping(bool enabled);
+    bool dockedVertically() const;
+    Size leastSize() const override;
+    Size sizeHint() const override;
+    SizePolicy horizontalSizePolicy() const override;
+    SizePolicy verticalSizePolicy() const override;
+    bool wrapping() const { return wrapping_; }
+    Size greatestSize(Size available = {unbounded, unbounded}) const override;
+    Orientation orientation() const { return orientation_; }
     ~ToolBar() override;
 
     ToolButton& addAction(std::shared_ptr<Action> action, bool showText = false);
@@ -90,6 +104,7 @@ private:
         Widget* widget = nullptr;           // none: a separator
         std::shared_ptr<Action> action;     // a button's
         bool shown = true;
+        float y = 0;
         float x = 0;                        // a separator's
     };
     void addItem(std::unique_ptr<Widget> widget, std::shared_ptr<Action> action);
@@ -97,6 +112,9 @@ private:
     void registerShortcuts();
     const ToolBarStyle& style() const;
 
+    bool arrangedVertical_ = false;
+    bool wrapping_ = false;
+    Orientation orientation_ = Orientation::Horizontal;
     std::vector<Item> items_;
     ToolButton* more_ = nullptr;            // the menu of what does not fit
     std::optional<float> buttonSize_, iconSize_;

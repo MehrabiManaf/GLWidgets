@@ -148,8 +148,9 @@ protected:
                 const bool mono = item.icon.monochrome();
                 const auto& colors = row.iconColors[chosen ? 1 : 0];
                 const Color tint = mono ? (item.enabled ? colors.ink : mark) : Color{1, 1, 1, item.enabled ? 1.0f : 0.35f};
+                const bool adaptArtwork = item.enabled && !mono && (chosen || item.checked.value_or(false) || context.ui.theme.isDark());
                 item.icon.draw(context, {x - 8, middle - 8, 16, 16}, tint,
-                               item.enabled && !mono ? std::optional{colors.surface} : std::nullopt);
+                               adaptArtwork ? std::optional{colors.surface} : std::nullopt);
             } else if (item.checked.value_or(false)) {
                 const float x = rtl ? width - textInset - markRoom / 2 + 2 : textInset + markRoom / 2 - 2;
                 const Point points[] = {{x - 5, middle}, {x - 1.5f, middle + 3.5f}, {x + 5, middle - 4}};

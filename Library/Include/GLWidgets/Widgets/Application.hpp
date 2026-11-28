@@ -100,6 +100,7 @@ private:
     // Its minimum size (the system's: what the user can resize it to) as its content's least, when that changed.
     void keepLeast();
     Size least_;
+    Size greatest_{unbounded, unbounded};
     // With the system's chrome: what holds the bars over its content (made when there is one).
     Widget& bars();
 

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Widgets/MajorTabs.hpp>
+#include <GLWidgets/Widgets/Application.hpp>
+#include <GLWidgets/Widgets/WindowFrame.hpp>
 
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
@@ -230,7 +232,21 @@ private:
 
 // ---- the tabs ----
 
+void MajorTabPage::setMenus(std::vector<MenuItem> menus) {
+    menus_ = std::move(menus);
+    if (auto* tabs = dynamic_cast<MajorTabs*>(parent())) tabs->refreshMenus();
+}
+
 MajorTabs::MajorTabs() = default;
+
+void MajorTabs::setApplicationMenus(std::vector<MenuItem> menus) {
+    applicationMenus_ = std::move(menus);
+    refreshMenus();
+}
+
+void MajorTabs::refreshMenus() {
+    if (strip_) strip_->refreshMenus();
+}
 
 MajorTabs::~MajorTabs() {
     if (strip_)
@@ -304,6 +320,7 @@ void MajorTabs::setActive(std::size_t index) {
         tabs_[i].content->setVisible(i == active_);
     if (strip_)
         strip_->refreshActive();
+    refreshMenus();
     if (changedTab && onActiveChanged_)
         onActiveChanged_(*this, active_);
 }
@@ -323,6 +340,7 @@ std::unique_ptr<MajorTabStrip> MajorTabs::makeStrip() {
 }
 
 void MajorTabs::changed() {
+    refreshMenus();
     if (strip_)
         strip_->rebuild();
 }
@@ -370,6 +388,32 @@ MajorTabStrip::~MajorTabStrip() {
 
 void MajorTabStrip::onRootChanged() {
     onStyleChanged();
+    refreshMenus();
+}
+
+void MajorTabStrip::refreshMenus() {
+    if (!root()) return;
+    root()->defer([this, alive = std::weak_ptr<bool>(alive_)] {
+        if (alive.expired() || !tabs_ || !root()) return;
+        auto* window = dynamic_cast<Window*>(root()->host());
+        if (!window) return;
+        if (tabs_->applicationMenus().empty() && (!tabs_->count() ||
+            !dynamic_cast<MajorTabPage*>(tabs_->content(tabs_->active())))) return;
+        auto menus = tabs_->applicationMenus();
+        if (tabs_->count())
+            if (auto* page = dynamic_cast<MajorTabPage*>(tabs_->content(tabs_->active()))) {
+                if (!menus.empty() && !page->menus().empty())
+                    menus.push_back(MenuItem::separatorItem());
+                menus.insert(menus.end(), page->menus().begin(), page->menus().end());
+            }
+        if (window->frame() && window->frame()->menuBar()) {
+            window->frame()->menuBar()->setMenus(std::move(menus));
+        } else {
+            auto bar = std::make_unique<MenuBar>();
+            bar->setMenus(std::move(menus));
+            window->setMenuBar(std::move(bar));
+        }
+    });
 }
 
 void MajorTabStrip::onStyleChanged() {
@@ -649,6 +693,7 @@ void MajorTabStrip::finishDrag(Point point) {
         if (!tabs || from >= tabs->count())
             return;
         auto torn = std::make_unique<MajorTabs>();
+        torn->setApplicationMenus(tabs->applicationMenus());
         torn->onActiveChanged_ = tabs->onActiveChanged_;
         torn->onNewTab_ = tabs->onNewTab_;
         torn->onCloseRequested_ = tabs->onCloseRequested_;

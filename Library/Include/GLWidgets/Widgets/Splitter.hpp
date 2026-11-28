@@ -42,6 +42,11 @@ public:
     // Its panes' least sizes side by side (one above the other), with its handles between them: a pane that is a
     // splitter too keeps the room its own panes need.
     Size leastSize() const override;
+    Size sizeHint() const override;
+    SizePolicy horizontalSizePolicy() const override;
+    SizePolicy verticalSizePolicy() const override;
+    Size greatestSize(Size available = {unbounded, unbounded}) const override;
+    void resizePane(Widget& pane, float length, bool followingOnly = false);
 
 protected:
     Size measureContent(Size available) override;
@@ -58,6 +63,7 @@ private:
     // Along the panes, from the start: x from the start side, or y.
     float along(Point point) const;
     float minimumOf(const Widget& pane) const;
+    float maximumOf(const Widget& pane) const;
     void shareStepped();
     // The pane at `index` and, while it is (or only holds) a splitter the same way, its pane by the handle (its last
     // before the handle, its first after it), and so on: each splitter with the index of that pane in it.
@@ -69,6 +75,7 @@ private:
     std::vector<Rect> handles_;
     std::vector<float> starts_;                         // of the panes, along, as arranged
     std::vector<float> lengths_;
+    std::vector<std::pair<Widget*, float>> arrangedPanes_;
     int dragging_ = -1;
     int hoveredHandle_ = -1;
     float grab_ = 0;                                    // from the handle's start to the pointer, along

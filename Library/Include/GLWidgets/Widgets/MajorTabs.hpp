@@ -23,6 +23,7 @@
 #include <GLWidgets/Widgets/Localization.hpp>
 #include <GLWidgets/Widgets/Theme.hpp>
 #include <GLWidgets/Widgets/Widget.hpp>
+#include <GLWidgets/Widgets/Menu.hpp>
 
 #include <cstddef>
 #include <functional>
@@ -36,9 +37,21 @@ namespace glw {
 class DockingHost;
 class MajorTabStrip;
 
+// A document's menus travel with its content when the document changes windows.
+class GLW_EXPORT MajorTabPage : public Widget {
+public:
+    void setMenus(std::vector<MenuItem> menus);
+    const std::vector<MenuItem>& menus() const { return menus_; }
+private:
+    std::vector<MenuItem> menus_;
+};
+
 class GLW_EXPORT MajorTabs : public Widget {
 public:
     MajorTabs();
+    void setApplicationMenus(std::vector<MenuItem> menus);
+    const std::vector<MenuItem>& applicationMenus() const { return applicationMenus_; }
+    void refreshMenus();
     ~MajorTabs() override;
 
     // Adds a tab showing `content`, at the end, and shows it. Its index.
@@ -84,6 +97,7 @@ private:
     void requestClose(std::size_t index);
     void requestNew();
 
+    std::vector<MenuItem> applicationMenus_;
     std::vector<Tab> tabs_;
     std::size_t active_ = 0;
     MajorTabStrip* strip_ = nullptr;
@@ -123,6 +137,8 @@ private:
     // All its tabs into `target`'s at `point` (the target's root), in order, the one shown here shown there; its window
     // closes. After the event.
     void mergeInto(MajorTabStrip& target, Point point);
+    void refreshMenus();
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     void rebuild();
     void refreshActive();               // the tabs told which one is shown, in place (one may be in its own handler)
     // Where a tab dropped at `point` would go: an index from 0 to the number of tabs, and its x on the strip.

@@ -8,6 +8,7 @@
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <utility>
 
@@ -40,10 +41,83 @@ std::vector<Widget*> Splitter::panes() const {
     return result;
 }
 
+namespace {
+bool expands(SizePolicy policy) {
+    return policy == SizePolicy::Automatic || policy == SizePolicy::Expanding ||
+        policy == SizePolicy::MinimumExpanding || policy == SizePolicy::Minimum || policy == SizePolicy::Ignored;
+}
+}
+
+SizePolicy Splitter::horizontalSizePolicy() const {
+    const auto own = Widget::horizontalSizePolicy();
+    if (own != SizePolicy::Automatic) return own;
+    for (const auto* pane : panes()) if (expands(pane->horizontalSizePolicy())) return SizePolicy::Expanding;
+    return SizePolicy::Preferred;
+}
+SizePolicy Splitter::verticalSizePolicy() const {
+    const auto own = Widget::verticalSizePolicy();
+    if (own != SizePolicy::Automatic) return own;
+    for (const auto* pane : panes()) if (expands(pane->verticalSizePolicy())) return SizePolicy::Expanding;
+    return SizePolicy::Preferred;
+}
+Size Splitter::sizeHint() const {
+    Size hint{};
+    const auto list = panes();
+    float along = style().thickness * static_cast<float>(list.empty() ? 0 : list.size() - 1), across = 0;
+    for (const auto* pane : list) {
+        const auto size = pane->sizeHint();
+        const auto margin = pane->margin();
+        along += orientation_ == Orientation::Horizontal ? size.width + margin.horizontal() : size.height + margin.vertical();
+        across = std::max(across, orientation_ == Orientation::Horizontal ? size.height + margin.vertical() : size.width + margin.horizontal());
+    }
+    hint = orientation_ == Orientation::Horizontal ? Size{along, across} : Size{across, along};
+    return hint;
+}
+
 float Splitter::minimumOf(const Widget& pane) const {
     const Insets m = pane.margin();
-    const Size least = pane.leastSize();
+    const Size least = pane.minimumLayoutSize();
     return orientation_ == Orientation::Horizontal ? least.width + m.horizontal() : least.height + m.vertical();
+}
+
+float Splitter::maximumOf(const Widget& pane) const {
+    const auto margin = pane.margin();
+    const auto size = pane.maximumLayoutSize({std::max(0.0f, content_.width - margin.horizontal()), std::max(0.0f, content_.height - margin.vertical())});
+    return std::max(minimumOf(pane), orientation_ == Orientation::Horizontal ? size.width + margin.horizontal() : size.height + margin.vertical());
+}
+
+Size Splitter::greatestSize(Size available) const {
+    const bool horizontal = orientation_ == Orientation::Horizontal;
+    const auto list = panes();
+    float along = style().thickness * static_cast<float>(list.empty() ? 0 : list.size() - 1), across = 0;
+    for (const auto* pane : list) {
+        const auto margin = pane->margin();
+        const auto limit = pane->maximumLayoutSize(available);
+        along += horizontal ? limit.width + margin.horizontal() : limit.height + margin.vertical();
+        across = std::max(across, horizontal ? limit.height + margin.vertical() : limit.width + margin.horizontal());
+    }
+    const auto own = maximumSize();
+    return {std::min(own.width, horizontal ? along : across), std::min(own.height, horizontal ? across : along)};
+}
+
+void Splitter::resizePane(Widget& pane, float length, bool followingOnly) {
+    const auto list = panes();
+    const auto at = std::find(list.begin(), list.end(), &pane);
+    if (at == list.end() || list.size() != lengths_.size()) return;
+    const auto index = static_cast<std::size_t>(at - list.begin());
+    const float wanted = std::clamp(length, minimumOf(pane), maximumOf(pane));
+    float delta = wanted - lengths_[index];
+    // Ordinary panes absorb chrome changes before another bounded toolbar does.
+    for (const bool bounded : {false, true})
+        for (std::size_t i = 0; i < list.size() && std::abs(delta) > 0.01f; ++i) {
+            if (i == index || (followingOnly && i < index) || std::isfinite(maximumOf(*list[i])) != bounded) continue;
+            const float transfer = delta > 0 ? std::min(delta, std::max(0.0f, lengths_[i] - minimumOf(*list[i]))) :
+                -std::min(-delta, std::max(0.0f, maximumOf(*list[i]) - lengths_[i]));
+            lengths_[i] -= transfer;
+            lengths_[index] += transfer;
+            delta -= transfer;
+        }
+    for (std::size_t i = 0; i < list.size(); ++i) list[i]->setStretch(std::max(1.0f, lengths_[i]));
 }
 
 Size Splitter::leastSize() const {
@@ -86,7 +160,9 @@ void Splitter::arrangeContent(const Rect& content) {
     content_ = content;
     handles_.clear();
     starts_.clear();
+    const auto oldPanes = arrangedPanes_;
     lengths_.clear();
+    arrangedPanes_.clear();
     const auto list = panes();
     if (list.empty())
         return;
@@ -99,9 +175,29 @@ void Splitter::arrangeContent(const Rect& content) {
     std::vector<float> shares;
     for (Widget* pane : list)
         shares.push_back(pane->stretch() > 0 ? pane->stretch() : 1.0f);
-    const float total = std::accumulate(shares.begin(), shares.end(), 0.0f);
-    for (float share : shares)
-        lengths_.push_back(room * share / total);
+    float flexibleRoom = room, flexibleShares = 0;
+    std::vector<bool> flexible(list.size(), false);
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const auto policy = horizontal ? list[i]->horizontalSizePolicy() : list[i]->verticalSizePolicy();
+        if (expands(policy)) {
+            flexible[i] = true;
+            flexibleShares += shares[i];
+            lengths_.push_back(0);
+            continue;
+        }
+        const auto previous = std::find_if(oldPanes.begin(), oldPanes.end(), [&](const auto& old) { return old.first == list[i]; });
+        const auto hint = list[i]->sizeHint();
+        const auto margin = list[i]->margin();
+        float wanted = horizontal ? hint.width + margin.horizontal() : hint.height + margin.vertical();
+        // A handle sets explicit pixel shares. Honour that request before the
+        // newly arranged content supplies its next preferred size.
+        if (previous != oldPanes.end() && previous->second != list[i]->stretch())
+            wanted = list[i]->stretch();
+        lengths_.push_back(std::clamp(wanted, minimumOf(*list[i]), maximumOf(*list[i])));
+        flexibleRoom -= lengths_.back();
+    }
+    for (std::size_t i = 0; i < list.size(); ++i)
+        if (flexible[i]) lengths_[i] = flexibleShares > 0 ? std::max(0.0f, flexibleRoom) * shares[i] / flexibleShares : 0;
     for (std::size_t i = 0; i < list.size(); ++i) {
         const float missing = minimumOf(*list[i]) - lengths_[i];
         if (missing <= 0)
@@ -114,8 +210,43 @@ void Splitter::arrangeContent(const Rect& content) {
         lengths_[longest] -= taken;
     }
 
+    // Return space above a pane's maximum to panes that can use it.
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        float excess = std::max(0.0f, lengths_[i] - maximumOf(*list[i]));
+        for (std::size_t j = 0; j < list.size() && excess > 0; ++j) {
+            if (i == j) continue;
+            const float transfer = std::min(excess, std::max(0.0f, maximumOf(*list[j]) - lengths_[j]));
+            lengths_[i] -= transfer;
+            lengths_[j] += transfer;
+            excess -= transfer;
+        }
+    }
+
+    for (std::size_t i = 0; i < list.size(); ++i) lengths_[i] = std::min(lengths_[i], maximumOf(*list[i]));
+
+    // A reparented group of bounded panes can retain pixel sizes whose sum is
+    // smaller than its new cell. Give every usable dip back to its children.
+    float unused = room - std::accumulate(lengths_.begin(), lengths_.end(), 0.0f);
+    for (const bool bounded : {false, true})
+        for (std::size_t i = 0; i < list.size() && unused > 0.01f; ++i) {
+            if (std::isfinite(maximumOf(*list[i])) != bounded) continue;
+            const float added = std::min(unused, std::max(0.0f, maximumOf(*list[i]) - lengths_[i]));
+            lengths_[i] += added;
+            unused -= added;
+        }
+
+    float surplus = std::max(0.0f, -unused);
+    for (const bool bounded : {false, true})
+        for (std::size_t i = 0; i < list.size() && surplus > 0.01f; ++i) {
+            if (std::isfinite(maximumOf(*list[i])) != bounded) continue;
+            const float removed = std::min(surplus, std::max(0.0f, lengths_[i] - minimumOf(*list[i])));
+            lengths_[i] -= removed;
+            surplus -= removed;
+        }
+
     float position = 0;
     for (std::size_t i = 0; i < list.size(); ++i) {
+        arrangedPanes_.push_back({list[i], list[i]->stretch()});
         starts_.push_back(position);
         const float length = lengths_[i];
         const auto rect = [&](float start, float size) {
@@ -123,7 +254,14 @@ void Splitter::arrangeContent(const Rect& content) {
                 return Rect{content.x, content.y + start, content.width, size};
             return Rect{rtl ? content.right() - start - size : content.x + start, content.y, size, content.height};
         };
-        arrangeInCell(*list[i], paneCell(*list[i], rect(position, length)), rtl);
+        auto cell = rect(position, length);
+        const auto hint = list[i]->sizeHint();
+        const auto minimum = list[i]->minimumLayoutSize();
+        if (horizontal && list[i]->verticalSizePolicy() == SizePolicy::Preferred)
+            cell.height = std::min(cell.height, std::max(minimum.height, hint.height));
+        if (!horizontal && list[i]->horizontalSizePolicy() == SizePolicy::Preferred)
+            cell.width = std::min(cell.width, std::max(minimum.width, hint.width));
+        arrangeInCell(*list[i], paneCell(*list[i], cell), rtl);
         position += length;
         if (i + 1 < list.size()) {
             handles_.push_back(rect(position, thickness));
@@ -196,12 +334,31 @@ void Splitter::onMouse(MouseEvent& event) {
             const auto i = static_cast<std::size_t>(dragging_);
             // the two panes around the handle share their room anew; the others keep theirs
             const float start = starts_[i];
-            const float both = lengths_[i] + lengths_[i + 1];
-            const float wanted = along(event.position) - grab_ - start;
-            const float first = std::clamp(wanted, minimumOf(*list[i]), std::max(minimumOf(*list[i]), both - minimumOf(*list[i + 1])));
-            lengths_[i] = first;
-            lengths_[i + 1] = both - first;
-            // the stretches become the lengths: the proportions stay when the splitter is resized
+            const float delta = along(event.position) - grab_ - start - lengths_[i];
+            const bool forward = delta > 0;
+            const auto capacity = [&](bool before, bool grow) {
+                float total = 0;
+                for (std::size_t k = 0; k < list.size(); ++k)
+                    if ((k <= i) == before)
+                        total += std::max(0.0f, grow ? maximumOf(*list[k]) - lengths_[k] : lengths_[k] - minimumOf(*list[k]));
+                return total;
+            };
+            const float moved = std::min({std::abs(delta), capacity(forward, true), capacity(!forward, false)});
+            const auto transfer = [&](bool before, bool grow) {
+                float remaining = moved;
+                for (const bool bounded : {false, true})
+                    for (std::size_t step = 0; step < list.size() && remaining > 0.01f; ++step) {
+                        if (grow && bounded) break;
+                        const auto k = before ? list.size() - 1 - step : step;
+                        if ((k <= i) != before || (!grow && std::isfinite(maximumOf(*list[k])) != bounded)) continue;
+                        const float room = std::max(0.0f, grow ? maximumOf(*list[k]) - lengths_[k] : lengths_[k] - minimumOf(*list[k]));
+                        const float amount = std::min(remaining, room);
+                        lengths_[k] += grow ? amount : -amount;
+                        remaining -= amount;
+                    }
+            };
+            transfer(forward, true);
+            transfer(!forward, false);
             for (std::size_t k = 0; k < list.size(); ++k)
                 list[k]->setStretch(std::max(1.0f, lengths_[k]));
             event.handled = true;
@@ -298,8 +455,9 @@ void Splitter::shareStepped() {
     const auto [b, bi] = after.back();
     const float both = a->lengths_[ai] + b->lengths_[bi];
     const float share = sharing_->from + (0.5f - sharing_->from) * shared_.value();
-    const float low = a->minimumOf(*a->panes()[ai]);
-    const float wanted = std::clamp(both * share, low, std::max(low, both - b->minimumOf(*b->panes()[bi])));
+    const float low = std::max(a->minimumOf(*a->panes()[ai]), both - b->maximumOf(*b->panes()[bi]));
+    const float high = std::min(a->maximumOf(*a->panes()[ai]), both - b->minimumOf(*b->panes()[bi]));
+    const float wanted = std::clamp(both * share, low, std::max(low, high));
     const float delta = wanted - a->lengths_[ai];
     for (const auto& [splitter, index] : before)
         splitter->lengths_[index] += delta;

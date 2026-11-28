@@ -68,6 +68,10 @@ enum class LayoutDirection : std::uint8_t {
 };
 
 // Where a widget goes in the space its layout gives it: all of it, or its desired size at the start, center or end.
+// Automatic preserves the layout's existing stretch behaviour. Explicit
+// policies apply independently to width and height.
+enum class SizePolicy : std::uint8_t { Automatic, Fixed, Minimum, Maximum, Preferred, Expanding, MinimumExpanding, Ignored };
+
 enum class Alignment : std::uint8_t { Stretch, Start, Center, End };
 
 // Space around a widget (margin) or inside it (padding). Start and end follow the layout direction.
@@ -219,7 +223,15 @@ public:
     // The least a layout or a splitter gives it: its minimum size, and for one made of parts that each need their room (a
     // splitter's panes, a dock's stack of panels, the children of its layout: Layout::leastSize) at least what they need
     // together, with its padding. What a window keeps at least (its minimum size).
+    virtual bool maximizable() const { return true; }
     virtual Size leastSize() const;
+    void setSizePolicy(SizePolicy horizontal, SizePolicy vertical);
+    virtual SizePolicy horizontalSizePolicy() const { return horizontalPolicy_; }
+    virtual SizePolicy verticalSizePolicy() const { return verticalPolicy_; }
+    virtual Size sizeHint() const { return {horizontalSizePolicy() == SizePolicy::Ignored ? 0 : desiredSize_.width, verticalSizePolicy() == SizePolicy::Ignored ? 0 : desiredSize_.height}; }
+    Size minimumLayoutSize() const;
+    Size maximumLayoutSize(Size available = {unbounded, unbounded}) const;
+    virtual Size greatestSize(Size available = {unbounded, unbounded}) const { return maximumSize_; }
     void setMaximumSize(Size size);
     Size maximumSize() const { return maximumSize_; }
     // Shares of the space a stack layout has left: 0 takes none (the desired size), 2 twice what 1 takes.
@@ -390,6 +402,8 @@ private:
     Insets margin_;
     Insets padding_;
     Size minimumSize_;
+    SizePolicy horizontalPolicy_ = SizePolicy::Automatic;
+    SizePolicy verticalPolicy_ = SizePolicy::Automatic;
     Size maximumSize_{unbounded, unbounded};
     float stretch_ = 0;
     Alignment horizontalAlignment_ = Alignment::Stretch;

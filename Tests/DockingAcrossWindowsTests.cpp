@@ -14,6 +14,7 @@
 #include <GLWidgets/Widgets/DockingHost.hpp>
 #include <GLWidgets/Widgets/MajorTabs.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
+#include <GLWidgets/Widgets/ToolBar.hpp>
 #include <GLWidgets/Widgets/WindowFrame.hpp>
 #include <GLWidgets/Widgets/Workspace.hpp>
 
@@ -621,7 +622,10 @@ TEST(floatingWindowDraggedByItsTitleDocksAllItsPanels) {
 TEST(floatButtonFloatsAndDocksBack) {
     Screen screen;
     Tools t(screen, {0, 0});
-    // the float button: last on the palette's tab bar
+    CHECK(t.area->tabsOf("palette")->children()[1]->children().empty());
+    auto& group = t.area->addPanel(panel("other"), t.area->tabsOf("palette"));
+    group.setActive(*group.indexOf("palette"));
+    // The float button belongs to a stack with more than one panel.
     auto floatButton = [&](DockTabs& tabs) -> Point {
         const Widget& tools = *tabs.children()[1];
         const Widget& button = *tools.children().back();
@@ -634,12 +638,11 @@ TEST(floatButtonFloatsAndDocksBack) {
     screen.closeWindows();
     CHECK(screen.all.size() == 2 && t.area->tabsOf("palette")->area()->floating());
 
-    // in its floating window, the same button docks it back
+    // A floating stack of one has no button. The dock command remains available.
     screen.layout();
     Screen::Win& floating = *screen.all.front();
-    const Point back = floatButton(*t.area->tabsOf("palette"));
-    screen.press(floating, back);
-    screen.release(floating, back);
+    CHECK(t.area->tabsOf("palette")->children()[1]->children().empty());
+    t.area->tabsOf("palette")->area()->toggleFloating("palette");
     screen.closeWindows();
     CHECK(screen.all.size() == 1 && t.area->tabsOf("palette")->area() == t.area);
 }
@@ -654,14 +657,8 @@ TEST(aPanelDockedBackLandsAsItsStyleSays) {
         screen.context.theme = Theme::dark(style);
         screen.context.theme.dock.variedArrivals = false;          // exercise the cascading and rising alternatives
         Tools t(screen, {0, 0});
-        const auto floatButton = [&](DockTabs& tabs) -> Point {
-            const Widget& button = *tabs.children()[1]->children().back();
-            return button.mapToRoot({12, 12}) + screen.windowPosition(*tabs.root());
-        };
         screen.layout();
-        const Point out = floatButton(*t.area->tabsOf("palette"));
-        screen.press(*t.window, out);
-        screen.release(*t.window, out);
+        t.area->toggleFloating("palette");
         screen.closeWindows();
         screen.layout();
         const bool landing = style == ThemeStyle::Solid;       // (Glass: Plastic's reliefs of glass, nothing in space)
@@ -670,9 +667,7 @@ TEST(aPanelDockedBackLandsAsItsStyleSays) {
         screen.all.front()->root->paint(floated);
         CHECK(!floated.depth && (!landing || floated.sceneVertices.front().center[2] < -10));
         tests::advance(screen.context.theme.dock.rising + std::chrono::milliseconds(50));
-        const Point back = floatButton(*t.area->tabsOf("palette"));
-        screen.press(*screen.all.front(), back);
-        screen.release(*screen.all.front(), back);
+        t.area->tabsOf("palette")->area()->toggleFloating("palette");
         screen.closeWindows();
         CHECK(t.area->tabsOf("palette")->area() == t.area);
         paint::DrawList list;
@@ -919,12 +914,9 @@ TEST(whereWindowsAreNotPlacedAPanelIsDraggedInItsWindowOnly) {
     CHECK(floating.position.x == before.x && floating.position.y == before.y && floating.opacity == 1);
     CHECK(screen.all.size() == 2 && t.area->tabsOf("palette")->area()->floating());
 
-    // its float button docks it back
+    // The dock command returns the single-panel floating window.
     screen.layout();
-    const Widget& button = *stack.children()[1]->children().back();
-    const Point back = button.mapToRoot({12, 12}) + floating.position;
-    screen.press(floating, back);
-    screen.release(floating, back);
+    stack.area()->toggleFloating("palette");
     screen.closeWindows();
     CHECK(screen.all.size() == 1 && t.area->tabsOf("palette")->area() == t.area);
 }
@@ -952,7 +944,8 @@ TEST(whereTheSystemCarriesDragsAPanelGoesIntoAnotherWindow) {
 
         // over the floating window's stack (on the palette's tab: the window's buttons may be first on its bar, on macOS),
         // let go there: in it, by the palette
-        const Point onBar = panelTab(screen, *t.area, "palette") - floating.position;
+        // Stay on the tab, away from the top-edge guide drawn over the title.
+        const Point onBar = panelTab(screen, *t.area, "palette") - floating.position + Point{0, -9};
         screen.systemDrag->moved(floating.root.get(), onBar);
         const DockingHost::SystemDrag drag = *std::exchange(screen.systemDrag, std::nullopt);
         drag.ended(floating.root.get(), onBar);
@@ -1125,9 +1118,9 @@ TEST(aFloatingWindowKeepsItsTabBar) {
     screen.layout();
     DockTabs& floating = *t.area->tabsOf("palette");
     CHECK(floating.area()->floating());
-    // its bar is its window's title: not hidden, and no button for it (the float button only)
+    // Its single tab remains the window title and has no float button.
     floating.setTabBarHidden(true);
-    CHECK(!floating.tabBarHidden() && floating.children()[1]->children().size() == 1);
+    CHECK(!floating.tabBarHidden() && floating.children()[1]->children().empty());
 }
 
 // ---- dragging something (DragDrop.hpp) from a widget of one window to a widget of another ----
@@ -1530,37 +1523,27 @@ TEST(aFloatingWindowLetGoOnAGuideLandsFromWhereItWas) {
 
 namespace {
 
-// The float button of `tabs` (last on its bar), on the screen.
-Point floatButtonOf(const Screen& screen, DockTabs& tabs) {
-    const Widget& button = *tabs.children()[1]->children().back();
-    return button.mapToRoot({12, 12}) + screen.windowPosition(*tabs.root());
-}
-
-// Floated by its button, then docked back by its window's.
-void floatAndDockBack(Screen& screen, Screen::Win& window, DockArea& area, const std::string& id) {
+// Exercise the same float/dock commands exposed by the tab menu.
+void floatAndDockBack(Screen& screen, DockArea& area, const std::string& id) {
     screen.layout();
-    const Point out = floatButtonOf(screen, *area.tabsOf(id));
-    screen.press(window, out);
-    screen.release(window, out);
+    area.toggleFloating(id);
     screen.closeWindows();
     screen.layout();
-    const Point back = floatButtonOf(screen, *area.tabsOf(id));
-    screen.press(*screen.all.front(), back);
-    screen.release(*screen.all.front(), back);
+    area.tabsOf(id)->area()->toggleFloating(id);
     screen.closeWindows();
     screen.layout();
 }
 
 } // namespace
 
-TEST(aPanelDockedBackByItsButtonGoesWhereItWas) {
+TEST(aPanelDockedBackByItsCommandGoesWhereItWas) {
     // alone in its stack, at the start of the graph's: there again, a stack of its own, its share kept
     {
         Screen screen;
         Tools t(screen, {0, 0});
         screen.layout();
         const float before = t.area->tabsOf("palette")->size().width;
-        floatAndDockBack(screen, *t.window, *t.area, "palette");
+        floatAndDockBack(screen, *t.area, "palette");
         DockTabs* palette = t.area->tabsOf("palette");
         CHECK(palette && palette != t.graph && palette->count() == 1);
         const auto* split = palette ? dynamic_cast<const DockSplit*>(palette->parent()) : nullptr;
@@ -1576,7 +1559,7 @@ TEST(aPanelDockedBackByItsButtonGoesWhereItWas) {
         DockTabs& stack = *t.area->tabsOf("palette");
         CHECK(stack.indexOf("props") == 1u);
         stack.setActive(1);         // (the float button floats the panel shown)
-        floatAndDockBack(screen, *t.window, *t.area, "props");
+        floatAndDockBack(screen, *t.area, "props");
         CHECK(t.area->tabsOf("props") == &stack && stack.indexOf("props") == 1u && stack.count() == 3);
     }
     // one of three side by side, the others not as their stretches would share them: each as wide as it was again
@@ -1587,7 +1570,7 @@ TEST(aPanelDockedBackByItsButtonGoesWhereItWas) {
         screen.layout();
         const float palette = t.area->tabsOf("palette")->size().width, graph = t.graph->size().width,
                     props = t.area->tabsOf("props")->size().width;
-        floatAndDockBack(screen, *t.window, *t.area, "props");
+        floatAndDockBack(screen, *t.area, "props");
         CHECK(t.area->tabsOf("props") && t.area->tabsOf("props")->area() == t.area);
         CHECK(std::abs(t.area->tabsOf("palette")->size().width - palette) < 2 && std::abs(t.graph->size().width - graph) < 2);
         CHECK(t.area->tabsOf("props") && std::abs(t.area->tabsOf("props")->size().width - props) < 2);
@@ -1712,4 +1695,480 @@ TEST(aPanelOfAFloatingWindowDroppedOnItsEdgeGoesAlongAllOfIt) {
     CHECK(log && log->area() == area);
     CHECK(split && split->parent() == area && split->orientation() == Orientation::Vertical);
     CHECK(split && split->children().size() == 2 && split->children().front().get() == t.area->tabsOf("palette"));
+}
+
+TEST(aFloatingPanelCanLandInAnEmptyAreaWithoutACenter) {
+    for (const bool systemCarries : {false, true}) {
+        Screen screen;
+        screen.places = !systemCarries;
+        screen.carries = systemCarries;
+        Tools tools(screen, {0, 0});
+        tools.area->removePanel("palette");
+        tools.area->toggleFloating("graph");
+        screen.layout();
+        CHECK(tools.area->tabsOf("graph")->area() != tools.area);
+        auto& floating = *screen.all.front();
+        const auto target = tools.area->mapToRoot(DockArea::guide(*tools.area, DockSide::Center).center());
+        if (systemCarries) {
+            const auto tab = panelTab(screen, *tools.area, "graph");
+            screen.press(floating, tab);
+            screen.moveTo(floating, {tab.x + 10, tab.y});
+            screen.moveTo(floating, {tab.x + 900, tab.y + 900});
+            CHECK(screen.systemDrag.has_value());
+            if (!screen.systemDrag) continue;
+            auto drag = *std::exchange(screen.systemDrag, std::nullopt);
+            drag.moved(tools.window->root.get(), target);
+            drag.ended(tools.window->root.get(), target);
+            screen.closeWindows();
+            screen.layout();
+        } else {
+            screen.drag(floating, panelTab(screen, *tools.area, "graph"), target);
+        }
+        CHECK(tools.area->tabsOf("graph") && tools.area->tabsOf("graph")->area() == tools.area);
+        CHECK(!tools.area->center());
+    }
+}
+
+TEST(twoToolbarTabAnimationsKeepBothContentHeights) {
+    Screen screen;
+    tests::testScheduler().setAnimationsEnabled(false);
+    auto dock = std::make_unique<DockArea>();
+    const auto makeToolbar = [] {
+        auto toolbar = std::make_unique<ToolBar>();
+        for (int i = 0; i < 3; ++i) {
+            auto action = std::make_shared<Action>(LocalizedText("Save"));
+            action->setIcon(Icon::fromSvg("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2 2h12v12H2z'/></svg>"));
+            toolbar->addAction(action);
+        }
+        toolbar->setWrapping(true);
+        return toolbar;
+    };
+    auto first = makeToolbar(), second = makeToolbar();
+    auto* a = first.get();
+    auto* b = second.get();
+    auto& firstTabs = dock->addPanel({.id = "first", .title = "First", .content = std::move(first)});
+    auto& secondTabs = dock->addPanel({.id = "second", .title = "Second", .content = std::move(second)}, &firstTabs, DockSide::Bottom, 0.5f);
+    dock->addPanel(panel("body"), &secondTabs, DockSide::Bottom, 0.8f);
+    firstTabs.setMinimumSize({36, 36});
+    secondTabs.setMinimumSize({36, 36});
+    firstTabs.setTabBarHidden(true);
+    secondTabs.setTabBarHidden(true);
+    screen.open(std::move(dock), {}, {800, 600});
+    const auto ah = a->size().height, bh = b->size().height;
+    tests::testScheduler().setAnimationsEnabled(true);
+    for (const bool hidden : {false, true, false, true}) {
+        firstTabs.setTabBarHidden(hidden);
+        secondTabs.setTabBarHidden(hidden);
+        for (int step = 0; step < 20; ++step) {
+            tests::advance(std::chrono::milliseconds(20));
+            screen.layout();
+            CHECK(std::abs(a->size().height - ah) < 1);
+            CHECK(std::abs(b->size().height - bh) < 1);
+        }
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(toolbarStacksRejectPanelMergesAndDoNotShowFloatButtons) {
+    Screen screen;
+    Tools tools(screen, {0, 0});
+    auto toolbar = std::make_unique<ToolBar>();
+    toolbar->setWrapping(true);
+    auto& tabs = tools.area->addPanel({.id = "toolbar", .title = "Toolbar", .content = std::move(toolbar)}, nullptr, DockSide::Top, 0.12f);
+    screen.layout();
+    CHECK(tabs.children()[1]->children().empty());
+    auto& separate = tools.area->addPanel(panel("newPanel"), &tabs);
+    screen.layout();
+    CHECK(&separate != &tabs && tabs.count() == 1 && tabs.toolbarOnly());
+    const auto center = tabs.mapToRoot(tabs.guide(DockSide::Center).center()) + tools.window->position;
+    screen.drag(*tools.window, panelTab(screen, *tools.area, "palette"), center);
+    CHECK(tools.area->tabsOf("palette") != tools.area->tabsOf("toolbar"));
+    CHECK(tools.area->tabsOf("toolbar")->count() == 1);
+}
+
+TEST(topEdgeGuideRemainsActiveOverAToolbarsTabBar) {
+    Screen screen;
+    Tools tools(screen, {0, 0});
+    auto toolbar = std::make_unique<ToolBar>();
+    toolbar->setWrapping(true);
+    auto& tabs = tools.area->addPanel({.id = "toolbar", .title = "Toolbar", .content = std::move(toolbar)}, nullptr, DockSide::Top, 0.12f);
+    tabs.setTabBarHidden(false);
+    screen.layout();
+    const auto point = tools.area->mapToRoot({tools.area->size().width / 2, 24}) + tools.window->position;
+    const auto inToolbar = tabs.mapFromRoot(point - tools.window->position);
+    CHECK(inToolbar.y >= 0 && inToolbar.y < tabs.barHeight());
+    screen.drag(*tools.window, panelTab(screen, *tools.area, "palette"), point);
+    auto* placed = tools.area->tabsOf("palette");
+    CHECK(placed && placed->area() == tools.area);
+    CHECK(placed && placed->mapToRoot({}).y < tools.area->tabsOf("toolbar")->mapToRoot({}).y);
+    CHECK(tools.area->tabsOf("toolbar")->count() == 1);
+}
+
+TEST(restoringAnOldMixedToolbarStackSeparatesItsPanels) {
+    Screen screen;
+    Tools tools(screen, {0, 0});
+    auto toolbar = std::make_unique<ToolBar>();
+    toolbar->setWrapping(true);
+    tools.area->addPanel({.id = "toolbar", .title = "Toolbar", .content = std::move(toolbar)}, nullptr, DockSide::Top);
+    CHECK(tools.area->restoreLayout(R"({"tabs":["graph","toolbar","palette"]})"));
+    screen.layout();
+    auto* bar = tools.area->tabsOf("toolbar");
+    CHECK(bar && bar->toolbarOnly() && bar->count() == 1);
+    CHECK(bar != tools.area->tabsOf("graph") && bar != tools.area->tabsOf("palette"));
+    CHECK(tools.area->panelIds().size() == 3);
+}
+
+TEST(aTableCanDockInTheVacantRoomBelowItsToolbars) {
+    for (const bool systemCarries : {false, true}) {
+        Screen screen;
+        screen.places = !systemCarries;
+        screen.carries = systemCarries;
+        auto dock = std::make_unique<DockArea>();
+        auto* area = dock.get();
+        auto& table = area->addPanel(panel("table"));
+        for (const char* id : {"firstToolbar", "secondToolbar"}) {
+            auto toolbar = std::make_unique<ToolBar>();
+            toolbar->setWrapping(true);
+            auto& tabs = area->addPanel({.id = id, .title = id, .content = std::move(toolbar)}, &table, DockSide::Top, 0.1f);
+            tabs.setTabBarHidden(true);
+        }
+        auto& home = screen.open(std::move(dock), {}, {800, 600});
+        area->toggleFloating("table");
+        screen.layout();
+        CHECK(area->size().height > 400);
+        float bottom = area->mapToRoot({}).y;
+        for (const char* id : {"firstToolbar", "secondToolbar"}) {
+            auto* tabs = area->tabsOf(id);
+            bottom = std::max(bottom, tabs->mapToRoot({}).y + tabs->size().height);
+        }
+        const Point target{area->mapToRoot({}).x + area->size().width / 2,
+            (bottom + area->mapToRoot({}).y + area->size().height) / 2};
+        auto& floating = *screen.all.front();
+        if (systemCarries) {
+            const auto tab = panelTab(screen, *area, "table");
+            screen.press(floating, tab);
+            screen.moveTo(floating, {tab.x + 10, tab.y});
+            screen.moveTo(floating, {tab.x + 900, tab.y + 900});
+            CHECK(screen.systemDrag.has_value());
+            if (!screen.systemDrag) continue;
+            auto drag = *std::exchange(screen.systemDrag, std::nullopt);
+            drag.moved(home.root.get(), target);
+            drag.ended(home.root.get(), target);
+            screen.closeWindows();
+            screen.layout();
+        } else screen.drag(floating, panelTab(screen, *area, "table"), target);
+        CHECK(area->tabsOf("table")->area() == area);
+        CHECK(area->tabsOf("table")->count() == 1);
+        tests::advance(std::chrono::seconds(2));
+        screen.layout();
+        const auto tiled = [&](auto& self, const Widget& widget) -> void {
+            if (const auto* split = dynamic_cast<const Splitter*>(&widget)) {
+                float occupied = split->style().thickness * static_cast<float>(split->children().size() - 1);
+                for (const auto& child : split->children())
+                    occupied += split->orientation() == Orientation::Vertical ? child->size().height : child->size().width;
+                const auto span = split->orientation() == Orientation::Vertical ? split->size().height : split->size().width;
+                CHECK(std::abs(occupied - span) < 1);
+            }
+            for (const auto& child : widget.children()) self(self, *child);
+        };
+        tiled(tiled, *area);
+
+    }
+}
+
+TEST(resizingTheFirstToolbarTakesRoomFromTheTableBeyondTheSecondToolbar) {
+    Screen screen;
+    tests::testScheduler().setAnimationsEnabled(false);
+    auto dock = std::make_unique<DockArea>();
+    const auto toolbar = [] {
+        auto bar = std::make_unique<ToolBar>();
+        bar->setWrapping(true);
+        return bar;
+    };
+    auto& first = dock->addPanel({.id = "first", .title = "First", .content = toolbar()});
+    auto& second = dock->addPanel({.id = "second", .title = "Second", .content = toolbar()}, &first, DockSide::Bottom);
+    auto& table = dock->addPanel(panel("table"), &second, DockSide::Bottom);
+    first.setTabBarHidden(true);
+    second.setTabBarHidden(true);
+    auto& window = screen.open(std::move(dock), {}, {800, 600});
+    auto* split = dynamic_cast<Splitter*>(first.parent());
+    CHECK(split);
+    if (!split) return;
+    split->resizePane(first, 40);
+    split->resizePane(second, 45);
+    screen.layout();
+    const auto firstHeight = first.size().height, secondHeight = second.size().height, tableHeight = table.size().height;
+    const auto grip = split->mapToRoot(split->handles()[0].center());
+    screen.press(window, grip);
+    screen.moveTo(window, {grip.x, grip.y + 10});
+    screen.release(window, {grip.x, grip.y + 10});
+    screen.layout();
+    CHECK(first.size().height > firstHeight + 5);
+    CHECK(std::abs(second.size().height - secondHeight) < 1);
+    CHECK(table.size().height < tableHeight - 5);
+}
+
+TEST(preferredToolbarKeepsItsThicknessWhenTheTableFloats) {
+    Screen screen;
+    tests::testScheduler().setAnimationsEnabled(false);
+    auto dock = std::make_unique<DockArea>();
+    auto* area = dock.get();
+    auto bar = std::make_unique<ToolBar>();
+    auto* toolbar = bar.get();
+    area->addToolBar("toolbar", "Toolbar", std::move(bar));
+    area->addPanel(panel("table"), area->tabsOf("toolbar"), DockSide::Bottom, 0.9f);
+    screen.open(std::move(dock), {}, {800, 600});
+    const float initial = toolbar->size().height;
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        area->toggleFloating("table");
+        screen.layout();
+        CHECK(std::abs(toolbar->size().height - initial) < 1);
+        area->tabsOf("table")->area()->toggleFloating("table");
+        screen.closeWindows();
+        screen.layout();
+        CHECK(std::abs(toolbar->size().height - initial) < 1);
+    }
+}
+
+TEST(sideDockingATableKeepsTheToolbarGroupPreferredHeight) {
+    Screen screen;
+    tests::testScheduler().setAnimationsEnabled(false);
+    auto dock = std::make_unique<DockArea>();
+    auto* area = dock.get();
+    auto& table = dock->addPanel(panel("table"));
+    auto first = std::make_unique<ToolBar>(), second = std::make_unique<ToolBar>();
+    auto* a = first.get(); auto* b = second.get();
+    area->addToolBar("first", "First", std::move(first), &table);
+    area->addToolBar("second", "Second", std::move(second), &table);
+    auto& home = screen.open(std::move(dock), {}, {800, 600});
+    const float ah = a->size().height, bh = b->size().height;
+    area->toggleFloating("table");
+    screen.layout();
+    const auto origin = area->mapToRoot({});
+    const Point edge{origin.x + 24, origin.y + area->size().height / 2};
+    auto& floating = *screen.all.front();
+    screen.drag(floating, panelTab(screen, *area, "table"), edge);
+    CHECK(area->tabsOf("table")->area() == area);
+    CHECK(std::abs(a->size().height - ah) < 1);
+    CHECK(std::abs(b->size().height - bh) < 1);
+}
+
+TEST(floatingToolbarHasNoMaximizeButtonOrTitleDoubleClick) {
+    Screen screen;
+    auto dock = std::make_unique<DockArea>();
+    auto* area = dock.get();
+    area->addToolBar("toolbar", "Toolbar", std::make_unique<ToolBar>());
+    area->addPanel(panel("body"), area->tabsOf("toolbar"), DockSide::Bottom);
+    screen.open(std::move(dock), {}, {800, 600});
+    area->toggleFloating("toolbar");
+    screen.layout();
+    auto* floated = area->tabsOf("toolbar")->area();
+    CHECK(!floated->maximizable());
+    auto& window = *screen.all.front();
+    const auto title = area->tabsOf("toolbar")->mapToRoot({100, 10});
+    const int before = window.host.toggled;
+    window.root->dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, true, 2, title});
+    window.root->dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, false, 2, title});
+    CHECK(window.host.toggled == before);
+    const auto inspect = [&](auto& self, const Widget& widget) -> void {
+        if (auto* button = dynamic_cast<const WindowButton*>(&widget); button && widget.visibleInTree())
+            CHECK(button->kind() != WindowButtonKind::Maximize);
+        for (const auto& child : widget.children()) self(self, *child);
+    };
+    inspect(inspect, *floated);
+}
+
+TEST(aPanelToolbarCanOnlyDockInsideItsOwningPanel) {
+    Screen screen;
+    auto outer = std::make_unique<DockArea>();
+    auto* workspace = outer.get();
+    auto first = std::make_unique<DockArea>(), second = std::make_unique<DockArea>();
+    auto* firstArea = first.get();
+    auto* secondArea = second.get();
+    first->setCenter(std::make_unique<Widget>());
+    second->setCenter(std::make_unique<Widget>());
+    first->addToolBar("firstTools", "First tools", std::make_unique<ToolBar>());
+    second->addToolBar("secondTools", "Second tools", std::make_unique<ToolBar>());
+    auto& firstPanel = outer->addPanel({.id = "firstPanel", .title = "First panel", .content = std::move(first)});
+    outer->addPanel({.id = "secondPanel", .title = "Second panel", .content = std::move(second)}, &firstPanel, DockSide::End);
+    auto& window = screen.open(std::move(outer), {}, {1000, 700});
+    firstArea->tabsOf("firstTools")->setTabBarHidden(false);
+    screen.layout();
+    const auto other = secondArea->center()->mapToRoot({secondArea->center()->size().width / 2, secondArea->center()->size().height / 2});
+    screen.drag(window, panelTab(screen, *firstArea, "firstTools"), other);
+    CHECK(firstArea->tabsOf("firstTools"));
+    CHECK(!workspace->tabsOf("firstTools") && !secondArea->tabsOf("firstTools"));
+    auto* tools = firstArea->tabsOf("firstTools");
+    CHECK(tools->area()->floating());
+    auto& floating = *screen.all.front();
+    const auto outside = secondArea->mapToRoot({secondArea->size().width - 24, secondArea->size().height / 2});
+    screen.drag(floating, panelTab(screen, *firstArea, "firstTools"), outside);
+    CHECK(firstArea->tabsOf("firstTools")->area()->floating());
+    const auto ownGuide = firstArea->center()->mapToRoot(DockArea::guide(*firstArea->center(), DockSide::Top).center());
+    screen.drag(*screen.all.front(), panelTab(screen, *firstArea, "firstTools"), ownGuide);
+    CHECK(firstArea->tabsOf("firstTools")->area() == firstArea);
+    workspace->toggleFloating("firstPanel");
+    screen.layout();
+    CHECK(firstArea->root() == workspace->tabsOf("firstPanel")->root());
+    CHECK(firstArea->tabsOf("firstTools")->root() == firstArea->root());
+    CHECK(!secondArea->tabsOf("firstTools"));
+}
+
+TEST(floatingToolbarControlsAdaptToTheWindowsAllocatedHeight) {
+    Screen screen;
+    tests::testScheduler().setAnimationsEnabled(false);
+    auto dock = std::make_unique<DockArea>();
+    auto* area = dock.get();
+    auto bar = std::make_unique<ToolBar>();
+    auto* toolbar = bar.get();
+    auto action = std::make_shared<Action>(LocalizedText("Run"));
+    action->setIcon(Icon::fromSvg("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2 2h12v12H2z'/></svg>"));
+    auto* button = &bar->addAction(action);
+    area->addToolBar("toolbar", "Toolbar", std::move(bar));
+    area->addPanel(panel("body"), area->tabsOf("toolbar"), DockSide::Bottom);
+    screen.open(std::move(dock), {}, {800, 600});
+    area->toggleFloating("toolbar");
+    screen.layout();
+    auto& floating = *screen.all.front();
+    floating.root->setSize({400, 100});
+    screen.layout();
+    CHECK(toolbar->size().height >= 50);
+    CHECK(button->size().height >= 47);
+    const float large = button->size().height;
+    floating.root->setSize({400, 80});
+    screen.layout();
+    CHECK(button->size().height < large);
+    CHECK(button->size().height >= 24);
+}
+
+TEST(toolbarClosingReportsItsPlacementBeforeTakingTheContent) {
+    Screen screen;
+    Tools t(screen, {0, 0});
+    auto bar = std::make_unique<ToolBar>();
+    bar->addAction(std::make_shared<Action>(LocalizedText("Run")));
+    t.area->addToolBar("toolbar", LocalizedText("Toolbar"), std::move(bar), nullptr, DockSide::Top, 0.05f, true);
+    screen.layout();
+    int closing = 0, closed = 0;
+    bool expectFloating = false;
+    std::string layout;
+    Point position;
+    Size size;
+    std::optional<DockPanel> hidden;
+    t.area->setOnPanelClosing([&](const std::string& id) {
+        CHECK(id == "toolbar");
+        auto* tabs = t.area->tabsOf(id);
+        CHECK(tabs && tabs->root() && tabs->panelContent(*tabs->indexOf(id))->root());
+        CHECK(tabs->area()->floating() == expectFloating);
+        layout = tabs->area()->saveLayout();
+        position = screen.windowPosition(*tabs->root());
+        size = tabs->root()->size();
+        ++closing;
+    });
+    t.area->setOnPanelClosed([&](DockPanel panel) {
+        CHECK(closing == closed + 1);
+        CHECK(panel.closable && !t.area->tabsOf(panel.id));
+        hidden = std::move(panel);
+        ++closed;
+    });
+    t.area->closePanel("toolbar");
+    CHECK(closing == 1 && closed == 1);
+    auto& reopened = t.area->reopenPanel(std::move(*hidden));
+    screen.layout();
+    CHECK(reopened.toolbarOnly() && reopened.mapToRoot({}).y < t.graph->mapToRoot({}).y);
+    t.area->toggleFloating("toolbar");
+    screen.layout();
+    expectFloating = true;
+    const auto* floatingRoot = t.area->tabsOf("toolbar")->root();
+    screen.moveWindow(*floatingRoot, {250, 180});
+    screen.closeWindow(*floatingRoot);
+    screen.closeWindows();
+    CHECK(closing == 2 && closed == 2);
+    CHECK(position.x == 250 && position.y == 180);
+    t.area->addPanel(std::move(*hidden), nullptr, DockSide::Top);
+    CHECK(t.area->restoreFloating(layout, position, size));
+    screen.layout();
+    auto* restored = t.area->tabsOf("toolbar");
+    CHECK(restored && restored->area()->floating());
+    CHECK(screen.windowPosition(*restored->root()) == position);
+    CHECK(restored->root()->size() == size);
+}
+
+TEST(solidToolbarControlsTravelIndividuallyWhenFloatedAndDocked) {
+    struct MarkerButton : ToolButton {
+        explicit MarkerButton(Color color) : ToolButton(std::make_shared<Action>(LocalizedText("Tool")), true), color(color) {}
+        Color color;
+        void paint(PaintContext& context) override {
+            ToolButton::paint(context);
+            context.painter.drawBrick({.center = {size().width / 2, size().height / 2, 0}, .halfSize = {3, 3, 1}, .color = color, .shadow = 0});
+        }
+    };
+    tests::testScheduler().setAnimationsEnabled(true);
+    Screen screen;
+    screen.context.theme = Theme::dark(ThemeStyle::Solid);
+    Tools t(screen, {0, 0});
+    auto toolbar = std::make_unique<ToolBar>();
+    constexpr Color colors[]{{1, 0, 1, 1}, {0, 1, 0, 1}, {0, 1, 1, 1}};
+    for (const auto color : colors) toolbar->addWidget(std::make_unique<MarkerButton>(color));
+    t.area->addToolBar("toolbar", LocalizedText("Toolbar"), std::move(toolbar));
+    screen.layout();
+    const auto markers = [&](UiRoot& root) {
+        paint::DrawList list;
+        root.paint(list);
+        std::vector<paint::SceneVertex> result;
+        for (const auto color : colors) {
+            const auto found = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [&](const auto& v) { return v.color == paint::packColor(color); });
+            CHECK(found != list.sceneVertices.end());
+            if (found != list.sceneVertices.end()) result.push_back(*found);
+        }
+        return result;
+    };
+    const auto independent = [&](const auto& vertices) {
+        CHECK(vertices.size() == 3);
+        if (vertices.size() < 3) return;
+        bool differs = false;
+        for (std::size_t i = 1; i < vertices.size(); ++i) {
+            for (int j = 0; j < 4; ++j)
+                differs |= std::abs(vertices[i].rotation[j] - vertices[0].rotation[j]) > 0.0001f;
+            differs |= std::abs(vertices[i].center[2] - vertices[0].center[2]) > 0.01f;
+        }
+        CHECK(differs);
+    };
+    for (int repeat = 0; repeat < 12; ++repeat) {
+        t.area->toggleFloating("toolbar");
+        screen.layout();
+        tests::advance(screen.context.theme.dock.rising / 3);
+        auto* root = t.area->tabsOf("toolbar")->root();
+        independent(markers(*root));
+        tests::advance(std::chrono::seconds(1));
+        t.area->tabsOf("toolbar")->area()->toggleFloating("toolbar");
+        screen.closeWindows();
+        screen.layout();
+        tests::advance(screen.context.theme.dock.landing / 3);
+        independent(markers(*t.window->root));
+        tests::advance(std::chrono::seconds(1));
+        const auto settled = markers(*t.window->root);
+        for (const auto& vertex : settled) {
+            CHECK(std::abs(vertex.rotation[0]) < 0.0001f && std::abs(vertex.rotation[1]) < 0.0001f && std::abs(vertex.rotation[2]) < 0.0001f);
+            CHECK(std::abs(vertex.center[2]) < 0.01f);
+        }
+    }
+    std::optional<DockPanel> hidden;
+    t.area->setOnPanelClosed([&](DockPanel panel) { hidden = std::move(panel); });
+    t.area->closePanel("toolbar");
+    t.area->reopenPanel(std::move(*hidden));
+    screen.layout();
+    tests::advance(screen.context.theme.dock.rising / 3);
+    independent(markers(*t.window->root));
+    tests::advance(std::chrono::seconds(1));
+    t.area->toggleFloating("toolbar");
+    tests::advance(std::chrono::seconds(1));
+    const auto saved = t.area->tabsOf("toolbar")->area()->saveLayout();
+    t.area->closePanel("toolbar");
+    screen.closeWindows();
+    t.area->reopenPanel(std::move(*hidden));
+    CHECK(t.area->restoreFloating(saved, {200, 200}, {600, 100}, true));
+    screen.layout();
+    tests::advance(screen.context.theme.dock.rising / 3);
+    independent(markers(*t.area->tabsOf("toolbar")->root()));
+    tests::testScheduler().setAnimationsEnabled(false);
 }

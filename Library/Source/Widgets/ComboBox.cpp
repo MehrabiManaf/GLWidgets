@@ -118,6 +118,15 @@ void ComboBox::open(std::string typed) {
     invalidatePaint();
 }
 
+Size ComboBox::leastSize() const {
+    Size text{12, 18};
+    if (const auto* ui = context())
+        text = glw::text::TextLayout("?", glw::text::TextStyle{{&ui->fonts.defaultFont()}, ui->theme.fontSize}).size();
+    const auto own = minimumSize();
+    return {std::max(own.width, std::ceil(text.width) + padding().horizontal() + 4),
+        std::max(own.height, std::ceil(text.height) + padding().vertical())};
+}
+
 Size ComboBox::measureContent(Size) {
     // as wide as its widest text
     const UiContext* ui = context();

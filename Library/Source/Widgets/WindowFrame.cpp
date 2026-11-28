@@ -177,7 +177,9 @@ void TitleBar::arrangeContent(const Rect& content) {
     arrangeInCell(*buttons_, buttons, rtl);
     Rect rest{left ? content.x + width : content.x, content.y, content.width - width, content.height};
     // its start: at the start side of what the buttons leave
-    const float start = std::min(start_->desiredSize().width, rest.width);
+    // Leave room for document tabs and a draggable caption beside long menus.
+    const float menuLimit = title_ ? rest.width : rest.width * 0.6f;
+    const float start = std::min(start_->desiredSize().width, menuLimit);
     start_->arrange({rtl ? rest.right() - start : rest.x, rest.y, start, rest.height});
     rest.width -= start;
     if (!rtl)
@@ -195,6 +197,22 @@ WindowFrame::WindowFrame(std::unique_ptr<Widget> content) {
     setLayout(std::make_unique<StackLayout>(Orientation::Vertical));
     titleBar_ = &add(std::make_unique<TitleBar>());
     setContent(std::move(content));
+}
+
+Size WindowFrame::greatestSize(Size available) const {
+    if (!content_) return maximumSize();
+    const auto inset = padding();
+    const auto margin = content_->margin();
+    float extraHeight = inset.vertical() + margin.vertical(), minimumWidth = 0;
+    for (const auto& child : children()) {
+        if (child.get() == content_ || !child->visible()) continue;
+        extraHeight += child->desiredSize().height + child->margin().vertical();
+        minimumWidth = std::max(minimumWidth, child->leastSize().width + child->margin().horizontal());
+    }
+    const auto limit = content_->maximumLayoutSize({std::max(0.0f, available.width - inset.horizontal() - margin.horizontal()),
+        std::max(0.0f, available.height - extraHeight)});
+    return {std::min(maximumSize().width, std::max(minimumWidth, limit.width + inset.horizontal() + margin.horizontal())),
+        std::min(maximumSize().height, limit.height + extraHeight)};
 }
 
 void WindowFrame::setContent(std::unique_ptr<Widget> content) {
