@@ -2116,7 +2116,10 @@ TEST(solidToolbarControlsTravelIndividuallyWhenFloatedAndDocked) {
         root.paint(list);
         std::vector<paint::SceneVertex> result;
         for (const auto color : colors) {
-            const auto found = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [&](const auto& v) { return v.color == paint::packColor(color); });
+            // The intro can still be fading; recognize the marker independently of its alpha.
+            const auto found = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [&](const auto& v) {
+                return (v.color & 0x00ffffffu) == (paint::packColor(color) & 0x00ffffffu) && (v.color >> 24) > 0;
+            });
             CHECK(found != list.sceneVertices.end());
             if (found != list.sceneVertices.end()) result.push_back(*found);
         }

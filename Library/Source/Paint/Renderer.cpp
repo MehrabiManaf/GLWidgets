@@ -156,6 +156,7 @@ void Renderer::draw(rhi::CommandList& commands, const DrawList& list, const Rend
 
     // each command with its pipeline (the painter's, or the scene's for bricks), what it reads bound again when it changes
     std::optional<bool> scene;
+    bool inForeground = false;
     const rhi::Texture* bound = nullptr;
     const rhi::Sampler* boundSampler = nullptr;
     end = std::min(end, list.commands.size());
@@ -163,9 +164,11 @@ void Renderer::draw(rhi::CommandList& commands, const DrawList& list, const Rend
         const DrawCommand& cmd = list.commands[c];
         if (cmd.indexCount == 0 || (cmd.scene && !buffers.sceneVertices_) || (!cmd.scene && list.vertices.empty()))
             continue;
-        if (scene != cmd.scene) {
+        const bool foreground = c >= list.foregroundStart;
+        if (scene != cmd.scene || inForeground != foreground) {
             scene = cmd.scene;
-            commands.setPipeline(cmd.scene ? scenePipeline(format, depth) : pipeline(format, depth));
+            inForeground = foreground;
+            commands.setPipeline(cmd.scene ? scenePipeline(format, depth, foreground) : pipeline(format, depth));
             commands.setVertexBuffer(cmd.scene ? *buffers.sceneVertices_ : *buffers.vertices_);
             commands.setVertexUniforms(0, std::as_bytes(std::span(transform)));
             if (cmd.scene)
@@ -208,8 +211,9 @@ const rhi::Pipeline& Renderer::pipeline(rhi::TextureFormat format, bool depth) {
     return *pipeline;
 }
 
-const rhi::Pipeline& Renderer::scenePipeline(rhi::TextureFormat format, bool depth) {
-    std::unique_ptr<rhi::Pipeline>& pipeline = scenePipelines_[static_cast<int>(format) * 2 + (depth ? 1 : 0)];
+const rhi::Pipeline& Renderer::scenePipeline(rhi::TextureFormat format, bool depth, bool foreground) {
+    const int mode = depth ? (foreground ? 2 : 1) : 0;
+    std::unique_ptr<rhi::Pipeline>& pipeline = scenePipelines_[static_cast<int>(format) * 3 + mode];
     if (!pipeline) {
         rhi::PipelineDesc desc;
         desc.vertexShader = sceneVertexShader_.get();
@@ -220,7 +224,7 @@ const rhi::Pipeline& Renderer::scenePipeline(rhi::TextureFormat format, bool dep
         desc.colorFormat = format;
         if (depth) {
             desc.depthFormat = rhi::TextureFormat::Depth32Float;
-            desc.depthTest = desc.depthWrite = true;
+            desc.depthTest = desc.depthWrite = !foreground;
         }
         pipeline = device_.createPipeline(desc);
     }

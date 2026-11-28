@@ -220,6 +220,7 @@ private:
             controlBounds_.clear();
         invalidatePaint();
     }};
+    std::uint64_t arrivalSequence_ = 0;
     const Widget* arrivalTarget_ = nullptr;
     bool fromBehind_ = false;
     std::optional<Rect> from_;

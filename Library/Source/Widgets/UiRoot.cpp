@@ -462,11 +462,19 @@ void UiRoot::paint(paint::DrawList& list) {
         paintTree(*content_, context, {0, 0, size_.width, size_.height}, &later);
         if (contentArrival_)
             paintArriving(painter, arriving, *contentArrival_, {0, 0, size_.width, size_.height});
+        const bool backgroundDepth = list.depth;
+        if (!later.empty()) {
+            std::stable_sort(later.begin(), later.end(), [](const Later& a, const Later& b) { return a.sequence < b.sequence; });
+            // Keep a batch boundary even when foreground and background share a texture.
+            list.foregroundStart = painter.mark().commands;
+        }
         for (const Later& l : later) {
             painter.pushTransform(l.transform);
             paintTree(*l.widget, context, {-1e6f, -1e6f, 2e6f, 2e6f});
             painter.popTransform();
         }
+        // A landing can disable depth for itself; retain a chart's background depth.
+        list.depth = list.depth || backgroundDepth;
     }
     if (overlay_)
         painter.fillRect({0, 0, size_.width, size_.height}, *overlay_);
@@ -493,7 +501,7 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
     if (!arrival)
         arrival = widget.arrival();
     if (later && arrival) {
-        later->push_back({&widget, painter.transform()});
+        later->push_back({&widget, painter.transform(), arrival->sequence});
         return;
     }
     // arriving: all of what it paints falls in (Painter::fallIn), its bricks tested by depth as they pass one another; or

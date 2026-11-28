@@ -855,3 +855,46 @@ TEST(aReliefArcOfGlassReadsWhatIsUnderIt) {
     CHECK(list.vertices.size() == 4 && near(list.vertices[0].kind, static_cast<float>(VertexKind::GlassRingRelief) + 0.25f));
     CHECK(!Renderer::backdropCaptures(list).empty());
 }
+
+TEST(arrivingPanelsPaintAboveTheSceneInOperationOrder) {
+    struct Layer final : Widget {
+        Layer(int id, std::vector<int>& painted) : id(id), painted(painted) {}
+        int id;
+        std::vector<int>& painted;
+        std::optional<Arrival> motion;
+        std::optional<Arrival> arrival() const override { return motion; }
+        void paint(PaintContext& context) override {
+            painted.push_back(id);
+            if (id == 0) context.painter.setDepthTest(true);
+            context.painter.drawBrick({.center = {100, 100, id == 0 ? 80.0f : -30.0f},
+                                      .halfSize = {40, 40, 5}, .color = {1, 0, 0, 1}, .shadow = 0});
+        }
+    };
+    UiContext context = tests::testContext();
+    context.theme = Theme::dark(ThemeStyle::Solid);
+    UiRoot root(context);
+    root.setSize({400, 300});
+    auto content = std::make_unique<Widget>();
+    std::vector<int> painted;
+    auto& newer = content->add(std::make_unique<Layer>(2, painted));
+    content->add(std::make_unique<Layer>(0, painted));
+    auto& older = content->add(std::make_unique<Layer>(1, painted));
+    newer.motion = Arrival{.progress = 0.4f, .fromBehind = true, .sequence = 2};
+    older.motion = Arrival{.progress = 0.4f, .fromBehind = true, .sequence = 1};
+    root.setContent(std::move(content));
+    DrawList list;
+    root.paint(list);
+    CHECK((painted == std::vector<int>{0, 1, 2}));
+    CHECK(list.depth && list.foregroundStart < list.commands.size());
+    CHECK(std::any_of(list.commands.begin(), list.commands.begin() + list.foregroundStart,
+                      [](const DrawCommand& command) { return command.scene && command.indexCount > 0; }));
+    CHECK(std::any_of(list.commands.begin() + list.foregroundStart, list.commands.end(),
+                      [](const DrawCommand& command) { return command.scene && command.indexCount > 0; }));
+    newer.motion.reset();
+    older.motion.reset();
+    painted.clear();
+    root.invalidatePaint();
+    root.paint(list);
+    CHECK((painted == std::vector<int>{2, 0, 1}));
+    CHECK(list.foregroundStart == std::numeric_limits<std::size_t>::max());
+}

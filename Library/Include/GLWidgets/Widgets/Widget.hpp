@@ -149,6 +149,7 @@ struct Arrival {
     // Present for a dock transition painted one control at a time. Owned by the moving stack.
     const ArrivalBounds* controls = nullptr;
     DockTransition transition = DockTransition::Standard;
+    std::uint64_t sequence = 0;           // newer dock operations paint above earlier ones still in motion
 };
 
 struct GLW_EXPORT PaintContext {

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace glw::paint {
@@ -99,6 +100,8 @@ struct DrawList {
     std::vector<DrawCommand> commands;
     std::vector<SceneVertex> sceneVertices;
     bool depth = false;             // its bricks tested against one another by depth (Painter::setDepthTest)
+    // Commands from here on draw over the scene without its depth test or writes.
+    std::size_t foregroundStart = std::numeric_limits<std::size_t>::max();
 
     void clear() {
         vertices.clear();
@@ -106,6 +109,7 @@ struct DrawList {
         commands.clear();
         sceneVertices.clear();
         depth = false;
+        foregroundStart = std::numeric_limits<std::size_t>::max();
     }
     bool empty() const { return indices.empty(); }
 };

@@ -19,6 +19,7 @@
 #include <GLWidgets/Widgets/ToolBar.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <random>
 #include <unordered_map>
 #include <cmath>
@@ -968,6 +969,8 @@ void DockTabs::arrive(const Widget& target, std::chrono::milliseconds duration, 
     const UiContext* ui = context();
     if (!ui || !ui->scheduler || duration.count() <= 0)
         return;
+    static std::atomic<std::uint64_t> nextSequence{0};
+    arrivalSequence_ = nextSequence.fetch_add(1, std::memory_order_relaxed) + 1;
     arrivalTarget_ = &target;
     fromBehind_ = fromBehind;
     from_ = from;
@@ -1050,6 +1053,7 @@ std::optional<Arrival> DockTabs::arrivalFor(const Widget& target) const {
     if (arrivalTarget_ != &target || landing_.value() >= 1)
         return std::nullopt;
     Arrival motion{landing_.value(), fromBehind_, from_, landingMotion_, risingMotion_};
+    motion.sequence = arrivalSequence_;
     const UiContext* ui = context();
     motion.transition = ui ? ui->theme.dock.transition : DockTransition::Standard;
     const bool toolbar = toolbarOnly();

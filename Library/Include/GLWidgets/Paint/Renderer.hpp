@@ -86,7 +86,7 @@ public:
 
 private:
     const rhi::Pipeline& pipeline(rhi::TextureFormat format, bool depth);
-    const rhi::Pipeline& scenePipeline(rhi::TextureFormat format, bool depth);
+    const rhi::Pipeline& scenePipeline(rhi::TextureFormat format, bool depth, bool foreground);
     struct Bound {
         const rhi::Texture* texture = nullptr;
         rhi::Filter filter = rhi::Filter::Linear;
@@ -104,6 +104,7 @@ private:
     bool whiteUploaded_ = false;
     // by format, and whether the pass has a depth buffer (the format's value times two, plus one when it does)
     std::unordered_map<int, std::unique_ptr<rhi::Pipeline>> pipelines_;
+    // Scene pipelines also distinguish the foreground drawn over an attached depth buffer.
     std::unordered_map<int, std::unique_ptr<rhi::Pipeline>> scenePipelines_;
     std::unordered_map<TextureId, Bound> textures_;
     TextureId nextTexture_ = 1;

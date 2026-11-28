@@ -241,6 +241,7 @@ private:
     struct Later {
         Widget* widget = nullptr;
         paint::Transform transform;         // its parent's, on the target
+        std::uint64_t sequence = 0;
     };
     static void paintTree(Widget& widget, PaintContext& context, const Rect& visible, std::vector<Later>* later = nullptr,
                           const Arrival* controls = nullptr, Rect panel = {});
