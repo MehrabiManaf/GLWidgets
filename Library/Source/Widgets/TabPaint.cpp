@@ -90,11 +90,14 @@ void paintStack(PaintContext& context, const DockStyle& s, Size size, float bar,
         const bool tabbed = bar >= 1 && activeTab;
         const float left = tabbed ? std::max(activeTab->x, row.x) - 1 : 0;
         const float right = tabbed ? std::min(activeTab->x + activeTab->width, row.x + row.width) + 1 : 0;
+        const bool frosted = reliefBricks && reliefBricks->frosted && p.glassAt(slab.relief);
+        const float joinBevel = frosted && p.reliefBricks()->bevel > 0 ? p.reliefBricks()->bevel : slab.roundness;
         paint::Joined under;
         if (tabbed && right > left) {
-            under.top = true;
-            under.topFrom = left + s.tabRadius;
-            under.topTo = right - s.tabRadius;
+            const float shoulder = frosted ? joinBevel : s.tabRadius;
+            under.topFrom = left + shoulder;
+            under.topTo = right - shoulder;
+            under.top = !frosted || under.topTo > under.topFrom;
         }
         paintRaised(p, {0, bar, r.width, std::max(0.0f, r.height - bar)}, s.cornerRadius, s.background, {0, 0, 0, 0}, slab, false, under);
         if (tabbed && right > left) {
@@ -102,9 +105,9 @@ void paintStack(PaintContext& context, const DockStyle& s, Size size, float bar,
             const float top = std::max(0.0f, tab.y + selectedTabTop);
             // down to the slab's edge, its bottom joined onto the slab; of glass, further over the slab's top (its edge,
             // its lens there), one piece with it (Painter.hlsl's kind 6, open at its bottom: 10 dips and its corners' over)
-            const bool glass = context.ui.theme.glassReliefs && slab.relief >= context.ui.theme.glassReliefs->from;
-            const float over = glass ? 10 : slab.roundness;
-            const Rect shape{tab.x, top, tab.width, bar - top + over + (glass ? s.tabRadius : s.tabBevel.roundness + 2)};
+            const bool flatGlass = context.ui.theme.glassReliefs && !reliefBricks && p.glassAt(slab.relief);
+            const float over = flatGlass ? 10 : frosted ? joinBevel + 0.5f : slab.roundness;
+            const Rect shape{tab.x, top, tab.width, bar - top + over + (flatGlass ? s.tabRadius : s.tabBevel.roundness + 2)};
             const auto face = tabDepth > 0 ? p.mark() : paint::Painter::Mark{};
             p.pushClip({left, 0, right - left, bar + over});
             p.fillRelief(shape, s.tabRadius, slab.relief, s.tabBevel.roundness, s.background, {.bottom = true, .onto = true});

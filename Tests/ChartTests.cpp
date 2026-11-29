@@ -1658,7 +1658,7 @@ TEST(aGaugeAHistogramAndARaceComeInAsTheOtherChartsDo) {
 }
 
 TEST(aFlameGraphsFramesOfGlassReadWhatIsUnderThemOnce) {
-    // many frames, each with its name: glass reliefs drawn together, after their shadows, before their names
+    // Frosted frames share one backdrop across their labels and stay spatial during an entrance.
     tests::FakeHost host;
     UiContext context = tests::testContext();
     context.theme = Theme::dark(ThemeStyle::Glass);
@@ -1675,9 +1675,50 @@ TEST(aFlameGraphsFramesOfGlassReadWhatIsUnderThemOnce) {
     paint::DrawList list;
     root.paint(list);
     std::size_t glass = 0;
-    for (const paint::Vertex& v : list.vertices)
-        glass += v.kind > 5.5f && v.kind < 6.5f ? 1 : 0;
+    for (const paint::SceneVertex& v : list.sceneVertices)
+        glass += v.material[3] == 3.0f ? 1 : 0;
     CHECK(glass > 40 * 4 && paint::Renderer::backdropCaptures(list).size() == 1);
+
+    tests::testScheduler().setAnimationsEnabled(true);
+    flame.setEntranceMotion(Chart::EntranceMotion::Drop);
+    flame.playEntrance();
+    tests::advance(std::chrono::milliseconds(120));
+    root.paint(list);
+    CHECK(paint::Renderer::backdropCaptures(list).size() == 1);
+    CHECK(std::ranges::any_of(list.sceneVertices, [](const paint::SceneVertex& v) {
+        return v.material[3] == 3.0f && v.center[2] > 10;
+    }));
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(chartTooltipsUseTheThemesPopupOpacity) {
+    struct Probe : Gauge {
+        void paint(PaintContext& context) override {
+            context.painter.fillRect({0, 0, 600, 400}, {0.2f, 0.3f, 0.5f, 1});
+            const ToolTipRow rows[]{{Color{0.5f, 0.75f, 1, 1}, "Series", "42"}};
+            paintToolTip(context, {70, 100}, "Value", rows);
+        }
+    };
+    for (const auto scheme : {ColorScheme::Dark, ColorScheme::Light}) {
+        UiContext context = tests::testContext();
+        context.theme = Theme::of(scheme, ThemeStyle::Glass);
+        UiRoot root(context);
+        root.setSize({600, 400});
+        root.setContent(std::make_unique<Probe>());
+        paint::DrawList glass, opaque;
+        root.paint(glass);
+        context.theme.frame.popupOpacity = 1;
+        root.invalidatePaint();
+        root.paint(opaque);
+        CHECK(glass.vertices.size() == opaque.vertices.size() && opaque.vertices.size() > 20);
+        if (glass.vertices.size() != opaque.vertices.size()) continue;
+        for (std::size_t i = 0; i < opaque.vertices.size(); ++i) {
+            const auto from = opaque.vertices[i].color;
+            const auto actual = glass.vertices[i].color;
+            const auto alpha = i < 4 ? from >> 24 : static_cast<std::uint32_t>(std::lround((from >> 24) * 0.88f));
+            CHECK(actual == ((from & 0x00ffffffu) | (alpha << 24)));
+        }
+    }
 }
 
 TEST(chartReplayAndSynchronizedEntranceShareTheirNaturalDuration) {

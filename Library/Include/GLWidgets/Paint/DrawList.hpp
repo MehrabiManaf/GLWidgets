@@ -53,6 +53,7 @@ struct Backdrop {
     float hue = 0.58f;
     float vivid = 1;
     float tile = 760;
+    bool directional = false;       // two soft washes anchored to the window instead of repeating pools
     friend bool operator==(const Backdrop&, const Backdrop&) = default;
 };
 

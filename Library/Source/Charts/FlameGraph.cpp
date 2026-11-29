@@ -313,14 +313,28 @@ void FlameGraph::paint(PaintContext& context) {
                              bevel.shadow);
         });
     }
+    const auto reliefBricks = p.reliefBricks();
+    const bool frosted = raised && reliefBricks && reliefBricks->frosted && reliefBricks->glass;
+    if (frosted) {
+        auto frameReliefs = *reliefBricks;
+        frameReliefs.glassFrom = bevel.relief;
+        p.setReliefBricks(frameReliefs);
+    }
+    bool hasGlassFrame = false;
     rowsOf([&](const Frame& f) {
         if (f.rect.width < 3)
             p.fillRect(f.rect, f.color);
-        else if (raised)
-            p.fillRelief(f.rect, radiusOf(f.rect), bevel.relief, bevel.roundness, f.color);
-        else
+        else if (raised) {
+            // Use the same view of the background for every frame, including
+            // rows that overlap as they land.
+            p.fillRelief(f.rect, radiusOf(f.rect), bevel.relief, bevel.roundness, f.color,
+                         {.onto = hasGlassFrame});
+            hasGlassFrame = hasGlassFrame || (frosted && f.color.a > 0);
+        } else
             paintRaised(p, f.rect, radiusOf(f.rect), f.color, {0, 0, 0, 0}, bevel);
     });
+    if (frosted)
+        p.setReliefBricks(reliefBricks);
     if (clipped)
         p.popClip();
     // their names, as much as fits in each (a row's as it lands; the one under the mouse's lifted with it)

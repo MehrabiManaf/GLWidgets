@@ -108,7 +108,10 @@ SceneVertex Painter::sceneVertex(const Brick& brick, float kind) const {
     v.material[0] = std::clamp(brick.roughness, 0.02f, 1.0f);
     v.material[1] = std::clamp(brick.metal, 0.0f, 1.0f);
     v.material[2] = kind;
-    v.material[3] = brick.glass ? 2.0f : brick.reliefLight ? 1.0f : 0.0f;
+    if (brick.frosted)
+        v.material[3] = brick.glass ? 3.0f : 4.0f;
+    else
+        v.material[3] = brick.glass ? 2.0f : brick.reliefLight ? 1.0f : 0.0f;
     v.eye[0] = camera_.eye.x;
     v.eye[1] = camera_.eye.y;
     v.eye[2] = camera_.eye.z;

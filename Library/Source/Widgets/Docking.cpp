@@ -60,8 +60,8 @@ namespace {
 constexpr float dragThreshold = 6;      // dips the mouse moves with a tab before it is dragged
 constexpr float pageDropHeight = 12;
 
-float tabDropDepth(ThemeStyle style, float offset) {
-    return style == ThemeStyle::Solid ? -offset / pageDropHeight : 0.0f;
+float tabDropDepth(const Theme& theme, float offset) {
+    return theme.reliefBricks ? -offset / pageDropHeight : 0.0f;
 }
 constexpr Size centerMinimum{160, 100}; // what an area's center keeps at least
 constexpr float draggedOpacity = 0.6f;  // of a window dragged by its only tab
@@ -109,7 +109,7 @@ protected:
     void paint(PaintContext& context) override {
         const DockStyle& s = owner_.style();
         const VisualState state{.hovered = hovered(), .pressed = pressed_ && hovered()};
-        if (tabDropDepth(context.ui.theme.style, dropOffset()) > 0)
+        if (tabDropDepth(context.ui.theme, dropOffset()) > 0)
             dropMark_ = context.painter.mark();
         if (owner_.compactToolbarHeader()) {
             const auto color = hovered() ? s.text : s.mutedText;
@@ -130,7 +130,7 @@ protected:
     }
 
     void paintOver(PaintContext& context) override {
-        const float depth = tabDropDepth(context.ui.theme.style, dropOffset());
+        const float depth = tabDropDepth(context.ui.theme, dropOffset());
         if (depth > 0)
             tabs::placeDroppingTab(context.painter, dropMark_, {size().width / 2, size().height / 2}, depth);
     }
@@ -1066,7 +1066,7 @@ std::optional<paint::Lifted> DockTabs::childLifted(const Widget& child) const {
     const float t = outgoing && motion_.stages
         ? ease(Easing::InOutCubic, glw::motion::phase(landing_.value(), 0, timeline_.content.begin))
         : owner->reflow_.value();
-    if (context()->theme.style != ThemeStyle::Solid)
+    if (!context()->theme.reliefBricks)
         return paint::Lifted{.alpha = outgoing ? 1 - t : t};
 
     // The page underneath remains legible as the foreground passes over it.
@@ -1249,7 +1249,7 @@ void DockTabs::paint(PaintContext& context) {
     const Rect row{rowAt.x, rowAt.y, bar_->size().width, bar_->size().height};
     if (pageDrop_.running())
         context.painter.pushTransform({1, {0, pageDropOffset()}});
-    tabs::paintStack(context, style(), size(), bar, activeTab, row, tabDropDepth(context.ui.theme.style, pageDropOffset()));
+    tabs::paintStack(context, style(), size(), bar, activeTab, row, tabDropDepth(context.ui.theme, pageDropOffset()));
     if (pageDrop_.running())
         context.painter.popTransform();
 }
@@ -1309,7 +1309,7 @@ Rect DockTabs::revealCorner() const {
 }
 
 void DockTabs::paintOver(PaintContext& context) {
-    if (resizing_ && previousCell_ && context.ui.theme.style == ThemeStyle::Solid) {
+    if (resizing_ && previousCell_ && context.ui.theme.reliefBricks) {
         // A soft contact shadow just inside each travelling edge, underneath the arriving panel.
         const DockArea* owner = area();
         if (owner && owner->reflow_.running()) {
@@ -2001,7 +2001,7 @@ DockTabs::PreviousLayout DockArea::previousLayout(const DockTabs& stack, std::si
 
     const Size window = r->size();
     const Widget& page = *stack.panelContent(index);
-    if (!stack.area()->floating() || ui->theme.style != ThemeStyle::Solid ||
+    if (!stack.area()->floating() || !ui->theme.reliefBricks ||
         ui->theme.dock.transition != DockTransition::Standard || window.width <= 0 || window.height <= 0 ||
         !page.visibleInTree())
         return previous;
@@ -2198,7 +2198,7 @@ void DockArea::beginReflow(std::chrono::milliseconds duration) {
     previousCenterCell_ = center_ ? oldCell(*center_) : std::nullopt;
     centerResizing_ = false;
     reflow_.set(0);
-    if (ui->theme.style == ThemeStyle::Solid) {
+    if (ui->theme.reliefBricks) {
         // Give the neighbour time to yield as the other panel lands, then settle first.
         const auto settle = std::min(duration * 2 / 3, std::chrono::milliseconds(460));
         reflow_.animateTo(ui->scheduler, 1, settle, Easing::InOutCubic);

@@ -666,11 +666,11 @@ TEST(aPanelDockedBackLandsAsItsStyleSays) {
         t.area->toggleFloating("palette");
         screen.closeWindows();
         screen.layout();
-        const bool landing = style == ThemeStyle::Solid;       // (Glass: Plastic's reliefs of glass, nothing in space)
+        const bool landing = style != ThemeStyle::Studio;
         // floated: rising into its window from behind it (drawn over what is there as it comes: no depth test)
         paint::DrawList floated;
         screen.all.front()->root->paint(floated);
-        CHECK(!floated.depth && (!landing || floated.sceneVertices.front().center[2] < -10));
+        CHECK(!floated.depth && (!landing || (!floated.sceneVertices.empty() && floated.sceneVertices.front().center[2] < -10)));
         tests::advance(screen.context.theme.dock.rising + std::chrono::milliseconds(50));
         t.area->tabsOf("palette")->area()->toggleFloating("palette");
         screen.closeWindows();

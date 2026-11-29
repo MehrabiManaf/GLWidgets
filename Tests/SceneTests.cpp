@@ -441,13 +441,45 @@ TEST(aGlassBrickReadsWhatWasDrawnUnderIt) {
     CHECK(Renderer::backdropCaptures(solid).empty());
 }
 
-TEST(theGlassStyleIsPlasticOfGlass) {
-    // Plastic's reliefs and shapes, of glass: nothing in space, nothing arriving
-    const Theme glass = Theme::dark(ThemeStyle::Glass), plastic = Theme::dark(ThemeStyle::Plastic);
+TEST(theGlassStyleRefractsLargeSurfacesAndMovesThemInSpace) {
+    const Theme glass = Theme::dark(ThemeStyle::Glass), solid = Theme::dark(ThemeStyle::Solid);
     CHECK(themeStyleNamed("glass") == ThemeStyle::Glass);
-    CHECK(glass.glassReliefs && !glass.reliefBricks && !plastic.glassReliefs && !Theme::dark(ThemeStyle::Solid).glassReliefs);
-    CHECK(glass.button.cornerRadius == plastic.button.cornerRadius && glass.button.bevel.relief == plastic.button.bevel.relief);
-    CHECK(glass.dock.landing.count() == 0 && glass.dock.rising.count() == 0);
+    CHECK(glass.reliefBricks && glass.reliefBricks->frosted && glass.reliefBricks->glass);
+    CHECK(glass.backdrop && glass.backdrop->directional);
+    CHECK(near(glass.dock.cornerRadius, 6.5f) && near(glass.dock.tabRadius, 4.5f) && glass.button.background.normal.a < 1);
+    const Theme light = Theme::light(ThemeStyle::Glass);
+    CHECK(near(glass.dock.floatingOpacity, 0.88f) && near(glass.frame.popupOpacity, 0.88f));
+    CHECK(near(light.dock.floatingOpacity, 0.88f) && near(light.frame.popupOpacity, 0.88f));
+    CHECK(solid.dock.floatingOpacity == 1 && solid.frame.popupOpacity == 1);
+    const auto blended = Theme::blend(glass, solid, 0.5f);
+    CHECK(near(blended.dock.floatingOpacity, 0.94f) && near(blended.frame.popupOpacity, 0.94f));
+    CHECK(glass.chart.entrance == solid.chart.entrance && glass.cameraDistance == solid.cameraDistance);
+    CHECK(glass.motion.popupEntrance == solid.motion.popupEntrance && glass.motion.variedMenus);
+    if (!glass.backdrop) return;
+
+    DrawList list;
+    {
+        Painter p(list, {0, 0, 600, 400}, 1);
+        p.setReliefBricks(glass.reliefBricks);
+        p.fillBackdrop({0, 0, 600, 400}, *glass.backdrop);
+        const auto start = p.mark();
+        const auto& dock = glass.dock;
+        const auto& body = dock.islandBevel;
+        p.fillSlab({20, 50, 520, 310}, dock.cornerRadius, body.relief, body.roundness, body.edge, dock.background);
+        p.fillRelief({38, 34, 110, 21}, dock.tabRadius, body.relief, body.roundness, dock.background,
+                     {.bottom = true, .onto = true});
+        const auto& button = glass.button;
+        p.fillRelief({38, 70, 110, 30}, button.cornerRadius, button.bevel.relief,
+                     button.bevel.roundness, button.background.normal);
+        p.placeClipped(start, {280, 200}, {.lift = 30, .turn = Quaternion::axisAngle({0, 1, 0}, 0.12f)});
+    }
+    CHECK(list.vertices.size() == 4 && near(list.vertices[0].kind, static_cast<float>(VertexKind::Backdrop) + 0.25f));
+    CHECK(list.vertices[0].uv == Point{} && near(list.vertices[2].uv.x, 1) && near(list.vertices[2].uv.y, 1));
+    CHECK(list.sceneVertices.size() == 12);
+    CHECK(list.sceneVertices[0].material[3] == 3 && list.sceneVertices[4].material[3] == 3);
+    CHECK(list.sceneVertices[8].material[3] == 4 && list.sceneVertices[0].rotation[1] > 0.01f);
+    const auto captures = Renderer::backdropCaptures(list);
+    CHECK(captures.size() == 1);
 }
 
 TEST(aGlassReliefReadsWhatIsUnderItAndIsJoinedAsABrickIs) {

@@ -197,6 +197,20 @@ float3 backdrop(float2 p, float tile, float vivid, float hue, float3 base) {
     return saturate(c);
 }
 
+// Two light washes follow the bounds of the window as it is resized.
+float3 directionalBackdrop(float2 uv, float vivid, float hue, float3 base) {
+    const float dark = 1.0 - saturate(dot(base, float3(0.2126, 0.7152, 0.0722)) * 1.45);
+    const float2 lower = (uv - float2(0.03, 0.91)) * float2(1.65, 2.1);
+    const float2 upper = (uv - float2(0.89, 0.16)) * float2(1.55, 1.92);
+    const float cyanWash = exp(-2.8 * dot(lower, lower));
+    const float violetWash = exp(-2.15 * dot(upper, upper));
+    const float3 cyan = hsv(hue - 0.21, lerp(0.35, 0.80, dark), lerp(1.0, 0.48, dark));
+    const float3 violet = hsv(hue + 0.04, lerp(0.28, 0.75, dark), lerp(1.0, 0.61, dark));
+    const float shade = lerp(0.96, 0.83, dark) + 0.07 * smoothstep(0.0, 1.0, uv.y);
+    float3 color = lerp(base * shade, cyan, cyanWash * vivid * lerp(0.28, 0.53, dark));
+    return lerp(color, violet, violetWash * vivid * lerp(0.32, 0.54, dark));
+}
+
 // How much of a pixel at distance d is inside, with an edge `width` wide on each side of d = 0.
 float coverage(float d, float width) {
     return 1.0 - smoothstep(-width, width, d);
@@ -236,7 +250,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     float2 perPixel = fwidth(input.uv);
 
     if (input.shape.z > 6.5 && input.shape.z < 7.5) {
-        float3 made = backdrop(input.uv, input.halfSize.x, input.halfSize.y, input.shape.x, input.color.rgb / max(input.color.a, 1e-3));
+        const float3 base = input.color.rgb / max(input.color.a, 1e-3);
+        float3 made = input.shape.z > 7.125
+            ? directionalBackdrop(input.uv, input.halfSize.y, input.shape.x, base)
+            : backdrop(input.uv, input.halfSize.x, input.halfSize.y, input.shape.x, base);
         return float4(made * input.color.a, input.color.a);
     }
     if (input.shape.z > 5.5) {

@@ -94,7 +94,7 @@ void Painter::fillRelief(const Rect& rect, float radius, float height, float bev
         drawBrick({.center = {c.x, c.y, -depth / 2}, .halfSize = {rect.width / 2, rect.height / 2, depth / 2}, .cornerRadius = radius,
                    .bevel = reliefBricks_->bevel >= 0 ? reliefBricks_->bevel : bevel, .color = color,
                    .roughness = reliefBricks_->roughness, .shadow = 0, .reliefLight = true,
-                   .glass = reliefBricks_->glass && height >= reliefBricks_->glassFrom, .joined = joined});
+                   .glass = glassAt(height), .joined = joined, .frosted = reliefBricks_->frosted});
         return;
     }
     const Transform& t = transform();
@@ -141,7 +141,8 @@ void Painter::fillSlab(const Rect& rect, float radius, float height, float bevel
     const float depth = std::min(std::max(height * reliefBricks_->depth, edge * 2.4f), std::min(rect.width, rect.height) * 0.5f);
     const Point c = rect.center();
     drawBrick({.center = {c.x, c.y, -depth / 2}, .halfSize = {rect.width / 2, rect.height / 2, depth / 2}, .cornerRadius = std::max(radius, edge * 1.6f),
-               .bevel = edge, .color = color, .roughness = reliefBricks_->roughness, .shadow = 0, .reliefLight = true});
+               .bevel = edge, .color = color, .roughness = reliefBricks_->roughness, .shadow = 0, .reliefLight = true,
+               .glass = reliefBricks_->frosted && glassAt(height), .frosted = reliefBricks_->frosted});
 }
 
 void Painter::fillBackdrop(const Rect& rect, const Backdrop& backdrop) {
@@ -155,10 +156,10 @@ void Painter::fillBackdrop(const Rect& rect, const Backdrop& backdrop) {
     for (Point corner : {Point{r.left(), r.top()}, Point{r.right(), r.top()}, Point{r.right(), r.bottom()}, Point{r.left(), r.bottom()}}) {
         Vertex v;
         v.position = corner;
-        v.uv = corner;                              // where it is: its pattern
+        v.uv = backdrop.directional ? Point{(corner.x - r.x) / r.width, (corner.y - r.y) / r.height} : corner;
         v.halfSize = {std::max(backdrop.tile * scale, 16.0f), backdrop.vivid};
         v.radius = backdrop.hue;
-        v.kind = static_cast<float>(VertexKind::Backdrop);
+        v.kind = static_cast<float>(VertexKind::Backdrop) + (backdrop.directional ? 0.25f : 0.0f);
         v.color = packed;
         list_.vertices.push_back(v);
     }

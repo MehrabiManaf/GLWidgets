@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
-// The Solid style, Plastic in three dimensions, and Glass, Plastic of glass. Everything they are lives here, as data the
-// widgets already know: Solid's raised controls drawn as bricks (Painter::setReliefBricks, through Theme::reliefBricks),
-// the camera they are seen from, docked panels arriving (DockStyle::landing, rising); Glass's reliefs of glass
-// (Theme::glassReliefs). No widget asks for them by name.
+// Solid and Glass share the same scene geometry and motion. Each style sets its own surfaces and lighting.
 #include <GLWidgets/Widgets/Theme.hpp>
 
 #include <algorithm>
@@ -117,53 +114,93 @@ void Theme::solid(Theme& t, bool dark) {
 }
 
 void Theme::glass(Theme& t, bool dark) {
-    // Plastic's reliefs, of glass: its controls, and the slabs they stand on (a stack's, a card's), showing what is under
-    // them, the window's own
-    plastic(t, dark);
-    t.dock.transition = DockTransition::Standard;
-    t.dock.landing = t.dock.rising = std::chrono::milliseconds(0);
-    t.dock.variedArrivals = false;
-    t.motion.popupSlide = 6;
-    // shaped as Solid's solids: their corners as round, their tops flat to a sharp edge (no rounded rim), lit as Plastic's
-    // reliefs are, of glass
-    t.cornerRadius = 4;
-    t.button.cornerRadius = 5;
-    t.button.bevel.roundness = 2;
-    t.toolBar.cornerRadius = t.menuBar.cornerRadius = t.menu.cornerRadius = 4;
-    t.toolBar.bevel.roundness = 1.6f;
-    t.collapsiblePanel.cornerRadius = 6;
-    t.collapsiblePanel.bevel.roundness = 2;
-    t.lineEdit.cornerRadius = 4;
-    t.lineEdit.bevel.roundness = 1.75f;
-    t.checkBox.cornerRadius = 3;
-    t.checkBox.bevel.roundness = t.checkBox.checkedBevel.roundness = 1.25f;
+    solid(t, dark);
+    const Palette& p = t.palette;
+    const Color clear{0, 0, 0, 0};
+    const Color rim = withAlpha(mix(p.mutedText, p.accent, 0.22f), dark ? 0.23f : 0.40f);
+    const Color panel = mix(p.layer, p.base, dark ? 0.20f : 0.10f);
+    const Color control = mix(p.surface, p.layer, dark ? 0.38f : 0.12f);
+    const Color hovered = mix(control, p.accent, dark ? 0.23f : 0.12f);
+    const Color selected = mix(p.surface, p.accent, dark ? 0.52f : 0.31f);
+
+    // The broad surfaces refract their backdrop. Small controls share the
+    // directional highlights and stay inexpensive to draw in a dense panel.
+    t.reliefBricks = paint::ReliefBricks{.depth = 1.45f, .roughness = 0.24f, .bevel = 1.65f,
+                                         .glass = true, .glassFrom = 2.5f, .frosted = true};
+    t.cornerRadius = 5;
+    t.dock.cornerRadius = t.card.cornerRadius = 6.5f;
+    t.dock.tabRadius = 4.5f;
+    t.majorTab.cornerRadius = 4.5f;
+    t.button.cornerRadius = t.toolBar.cornerRadius = 4.5f;
+    t.lineEdit.cornerRadius = 3.5f;
+    t.checkBox.cornerRadius = 2.5f;
+    t.collapsiblePanel.cornerRadius = 5.5f;
+    t.menu.cornerRadius = 5.5f;
+    t.menuBar.cornerRadius *= 0.5f;
+    t.node.cornerRadius *= 0.5f;
+    t.chart.barRadius *= 0.5f;
+    t.scrollBar.cornerRadius = 3;
+    t.frame.popupRadius *= 0.5f;
+    t.frame.windowRadius *= 0.5f;
+    t.dock.floatingOpacity = t.frame.popupOpacity = 0.88f;
+    t.dock.islandBevel.relief = 3.0f;
+    t.card.bevel.relief = 3.0f;
+    t.menu.bevel.relief = t.toolTip.bevel.relief = t.dialog.bevel.relief = 3.0f;
+    t.dock.background = panel;
+    t.card.background = panel;
+    t.card.border = rim;
+    t.dock.splitter.thickness = 7;
+    t.frame.contentInset = 8;
+    t.dock.activeLine = p.accent;
+    t.dock.tab = {.normal = clear, .hovered = withAlpha(hovered, 0.73f), .pressed = withAlpha(selected, 0.68f)};
+    t.majorTab.active = withAlpha(selected, dark ? 0.75f : 0.64f);
+    t.titleBar.background = withAlpha(p.titleBar, dark ? 0.64f : 0.68f);
+    t.menuBar.background = clear;
+    t.menu.background = t.toolTip.background = t.dialog.background = mix(p.layer, p.surface, 0.23f);
+    t.menu.border = t.toolTip.border = t.dialog.border = rim;
+    t.menu.highlight = selected;
+    t.menu.highlightText = p.text;
+
+    t.button.background = {.normal = withAlpha(control, dark ? 0.79f : 0.85f),
+                           .hovered = withAlpha(hovered, 0.92f), .pressed = withAlpha(selected, 0.89f),
+                           .focused = withAlpha(hovered, 0.92f), .disabled = withAlpha(control, 0.52f)};
+    t.button.border.normal = withAlpha(rim, rim.a * 0.58f);
+    t.toolBar.background = clear;
+    t.toolBar.button = {.normal = clear, .hovered = withAlpha(hovered, 0.88f), .pressed = withAlpha(selected, 0.87f)};
+    t.toolBar.checked = withAlpha(selected, 0.94f);
+    t.lineEdit.background = {.normal = withAlpha(p.base, 0.67f), .hovered = withAlpha(p.base, 0.89f),
+                             .disabled = withAlpha(p.base, 0.43f)};
+    t.lineEdit.border.normal = rim;
+    t.checkBox.background.normal = withAlpha(mix(p.base, p.surface, 0.12f), 0.76f);
+    t.checkBox.border.normal = withAlpha(rim, dark ? 0.43f : 0.38f);
+    t.collapsiblePanel.header.normal = withAlpha(control, 0.74f);
+    t.collapsiblePanel.header.hovered = withAlpha(hovered, 0.91f);
+    t.collapsiblePanel.content = withAlpha(p.layer, dark ? 0.61f : 0.66f);
+    t.collapsiblePanel.border = withAlpha(rim, rim.a * 0.7f);
+    t.canvas.background = withAlpha(p.base, dark ? 0.75f : 0.70f);
+    t.textEdit.background = withAlpha(p.base, dark ? 0.66f : 0.58f);
+    t.textEdit.gutter = withAlpha(p.layer, 0.76f);
     for (ItemViewStyle* view : {&t.itemView, &t.table}) {
-        view->cornerRadius = 4;
-        view->headerBevel.roundness = view->rowBevel.roundness = 1.6f;
+        view->cornerRadius = 3.5f;
+        view->headerBackground = withAlpha(control, 0.82f);
+        view->selected = withAlpha(selected, 0.94f);
+        view->row = {.normal = clear, .hovered = withAlpha(hovered, 0.65f), .pressed = withAlpha(selected, 0.78f)};
     }
-    t.dock.cornerRadius = t.card.cornerRadius = 5;
-    t.dock.tabRadius = 4;
-    t.majorTab.cornerRadius = 6;
-    t.node.cornerRadius = 8;
-    t.node.bevel.roundness = 2.75f;
-    t.node.bodyBevel.roundness = 3;
-    t.chart.barRadius = 3;
-    t.chart.barBevel.roundness = 1.25f;
-    t.glassReliefs = paint::GlassReliefs{.from = 0.5f, .glossy = true, .bevel = 0};
-    // the windows' background pools of color and sheens of light (around the accent's hue, a little away from it), for
-    // the glass to show something
-    const Color a = t.palette.accent;
-    const float high = std::max({a.r, a.g, a.b}), low = std::min({a.r, a.g, a.b});
-    float hue = 0;
-    if (high > low) {
-        if (high == a.r)
-            hue = std::fmod((a.g - a.b) / (high - low) / 6 + 1, 1.0f);
-        else if (high == a.g)
-            hue = ((a.b - a.r) / (high - low) + 2) / 6;
+
+    const Color accent = p.accent;
+    const float high = std::max({accent.r, accent.g, accent.b}), low = std::min({accent.r, accent.g, accent.b});
+    const float range = high - low;
+    float hue = 0.68f;
+    if (range > 0) {
+        if (high == accent.r)
+            hue = (accent.g - accent.b) / range / 6;
+        else if (high == accent.g)
+            hue = ((accent.b - accent.r) / range + 2) / 6;
         else
-            hue = ((a.r - a.g) / (high - low) + 4) / 6;
+            hue = ((accent.r - accent.g) / range + 4) / 6;
     }
-    t.backdrop = paint::Backdrop{.base = t.frame.background, .hue = std::fmod(hue + 0.55f, 1.0f), .vivid = dark ? 1.0f : 0.8f};
+    t.backdrop = paint::Backdrop{.base = p.window, .hue = std::fmod(hue + 1, 1.0f),
+                                  .vivid = dark ? 0.86f : 0.55f, .directional = true};
 }
 
 } // namespace glw

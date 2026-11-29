@@ -206,7 +206,8 @@ TEST(plasticAndMetalHaveDistinctPlanarDockTransitions) {
     CHECK(plastic.dock.landing.count() > metal.dock.landing.count() && metal.dock.rising.count() > 0);
     CHECK(plastic.motion.popupSlide > metal.motion.popupSlide);
     CHECK(solid.dock.transition == DockTransition::Standard && glass.dock.transition == DockTransition::Standard);
-    CHECK(solid.dock.landing.count() > 0 && glass.dock.landing.count() == 0);
+    CHECK(solid.dock.landing.count() > 0 && glass.dock.landing == solid.dock.landing);
+    CHECK(glass.dock.rising == solid.dock.rising && glass.dock.variedArrivals);
 }
 
 TEST(tabsLookAsTheStylesControls) {

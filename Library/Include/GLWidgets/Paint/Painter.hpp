@@ -117,7 +117,10 @@ public:
     // Raised reliefs of glass, flat (none: of their color): what is under them showing through (GlassReliefs).
     void setGlassReliefs(std::optional<GlassReliefs> glass) { glassReliefs_ = glass; }
     // A relief `height` high is of glass (setGlassReliefs).
-    bool glassAt(float height) const { return glassReliefs_ && height >= glassReliefs_->from; }
+    bool glassAt(float height) const {
+        return reliefBricks_ && height > 0 ? reliefBricks_->glass && height >= reliefBricks_->glassFrom
+                                          : glassReliefs_ && height >= glassReliefs_->from;
+    }
     // `rect` filled with `backdrop` (its pattern where it is on the target: the same wherever it is drawn).
     void fillBackdrop(const Rect& rect, const Backdrop& backdrop);
     // Raised reliefs (fillRelief with a height above 0) drawn as bricks (none: as reliefs).

@@ -119,6 +119,7 @@ struct Brick {
     // behind it), tinted by its color a little; its edges catching the light. Lit as reliefLight says otherwise.
     bool glass = false;
     Joined joined;
+    bool frosted = false;           // soft directional highlights on glass, or a tinted face without refraction
 };
 
 // Raised reliefs drawn as bricks instead (Painter::setReliefBricks): their tops where the reliefs are (at the target,
@@ -133,6 +134,7 @@ struct ReliefBricks {
     float bevel = -1;
     bool glass = false;
     float glassFrom = 1;
+    bool frosted = false;           // use frosted faces, including refraction for slabs at or above glassFrom
     friend bool operator==(const ReliefBricks&, const ReliefBricks&) = default;
 };
 

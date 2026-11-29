@@ -321,7 +321,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     // lit where it is (or where the ray passed nearest)
     float3 n = rotate(q, localNormal);
     float3 v = -dir;
-    if (input.material.w > 1.5) {
+    if (input.material.w > 1.5 && input.material.w < 3.5) {
         // glass, clear: what is under it (a copy at half size), barely softened; toward its edges bent as a lens bends
         // (what lies a little beyond the edge drawn in toward it), its colors parting a little there; a thin bright rim
         // along the edge, brighter on the side toward the light; its turned sides darker, a highlight where it turns
@@ -350,6 +350,33 @@ FragmentOutput fragmentMain(VertexOutput input) {
         image.GetDimensions(width, height);
         float2 texel = 1.0 / float2(max(width, 1u), max(height, 1u));
         float2 at = input.backdropUv + shift;
+        if (input.material.w > 2.5) {
+            // Frosted glass. A compact blur keeps what is behind the pane from
+            // competing with its labels. The rim follows the surface normal.
+            // Joined pieces use the same blur and highlight at a given
+            // screen point, so their apparent material continues at the seam.
+            const float2 spread = texel * 3.6;
+            float3 blurred = 0.28 * image.SampleLevel(imageSampler, at, 0).rgb;
+            blurred += 0.18 * image.SampleLevel(imageSampler, at + float2(spread.x, spread.y * 0.4), 0).rgb;
+            blurred += 0.18 * image.SampleLevel(imageSampler, at - float2(spread.x, spread.y * 0.4), 0).rgb;
+            blurred += 0.18 * image.SampleLevel(imageSampler, at + float2(-spread.x * 0.4, spread.y), 0).rgb;
+            blurred += 0.18 * image.SampleLevel(imageSampler, at - float2(-spread.x * 0.4, spread.y), 0).rgb;
+            const float dark = environment.y;
+            const float shade = saturate(1.0 - input.backdropUv.y);
+            const float facing = saturate(dot(n, v));
+            const float lightward = dot(out2, normalize(light.xy));
+            const float rim = exp(-max(inside, 0.0) / 0.88) * (1.0 - open);
+            const float glint = rim * lerp(0.06, 0.23, saturate(0.5 + lightward * 0.5));
+            const float depth = (1.0 - saturate(localNormal.z)) * (1.0 - open);
+            float3 pane = lerp(blurred, input.color.rgb, lerp(0.67, 0.62, dark));
+            pane *= 1.0 - 0.12 * depth;
+            pane += float3(0.76, 0.85, 1.0) * (glint + shade * shade * lerp(0.015, 0.037, dark)
+                + (1.0 - facing) * 0.067 * (1.0 - open));
+            const float alpha = coverage * input.color.a;
+            output.color = float4(saturate(pane) * alpha, alpha);
+            output.depth = saturate(nearestT / (eye.z * 4.0));
+            return output;
+        }
         float3 behind = float3(0.0, 0.0, 0.0);
         [unroll] for (int k = 0; k < 6; ++k) {
             float angle = k * 1.0471976 + 0.5;
@@ -387,6 +414,18 @@ FragmentOutput fragmentMain(VertexOutput input) {
         float shine = reliefMaterial.y * max(0.0, pow(saturate(dot(n, halfway)), reliefMaterial.z) - pow(saturate(halfway.z), reliefMaterial.z));
         float3 highlight = lerp(float3(1.0, 1.0, 1.0), input.color.rgb, finish.x);
         float3 lit = saturate(input.color.rgb * shade + shine * highlight);
+        if (input.material.w > 3.5) {
+            // Small frosted faces use scene lighting and a reflected wash,
+            // with no copy of the framebuffer beneath each control.
+            const float3 local = ro + rd * nearestT;
+            const float slope = saturate(0.5 - 0.36 * local.y / h.y - 0.14 * local.x / h.x);
+            const float depth = 1.0 - saturate(localNormal.z);
+            const float3 ink = input.color.rgb;
+            const float chroma = max(max(ink.r, ink.g), ink.b) - min(min(ink.r, ink.g), ink.b);
+            const float sheen = slope * slope * (lerp(0.050, 0.083, environment.y) + 0.13 * chroma);
+            lit = lerp(ink * (1.0 - 0.16 * depth), float3(0.73, 0.86, 1.0), sheen);
+            lit = saturate(lit + highlight * (0.36 * shine + depth * 0.10 * saturate(dot(n, toward))));
+        }
         float alphaRelief = input.color.a * coverage;
         output.color = float4(lit * alphaRelief, alphaRelief);
         output.depth = saturate(nearestT / (eye.z * 4.0));

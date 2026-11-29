@@ -30,6 +30,26 @@ bool darkWindow(Color window) {
 // Fluid's: deeper and smoother, the layers further apart, the accent brighter. Plain's: grays without a tint. Their dark
 // ones deep: the window near black, the layers and controls a step apart above it.
 Palette Palette::dark(ThemeStyle style) {
+    if (style == ThemeStyle::Glass) {
+        return {
+            .window = hex(0x101522),
+            .layer = hex(0x1B2334),
+            .surface = hex(0x354055),
+            .base = hex(0x101828),
+            .titleBar = hex(0x111827),
+            .text = hex(0xF1F4FC),
+            .mutedText = hex(0xB2BFD3),
+            .disabledText = hex(0x738198),
+            .accent = hex(0xA89BFF),
+            .onAccent = hex(0x171536),
+            .border = {1, 1, 1, 0.12f},
+            .outline = {0.07f, 0.11f, 0.24f, 0.36f},
+            .hover = {1, 1, 1, 0.075f},
+            .pressed = {1, 1, 1, 0.14f},
+            .selection = hex(0xA89BFF, 0.28f),
+            .closeHover = hex(0xBA3F57),
+        };
+    }
     if (style == ThemeStyle::Solid) {
         return {
             .window = hex(0x17181B),
@@ -131,6 +151,26 @@ Palette Palette::dark(ThemeStyle style) {
 }
 
 Palette Palette::light(ThemeStyle style) {
+    if (style == ThemeStyle::Glass) {
+        return {
+            .window = hex(0xE1E6F2),
+            .layer = hex(0xEDF1F8),
+            .surface = hex(0xF9FBFF),
+            .base = hex(0xE0E6F1),
+            .titleBar = hex(0xE5EAF5),
+            .text = hex(0x19263E),
+            .mutedText = hex(0x4D5B74),
+            .disabledText = hex(0x687D97),
+            .accent = hex(0x514DC9),
+            .onAccent = hex(0xFFFFFF),
+            .border = {0, 0, 0, 0.12f},
+            .outline = {0.07f, 0.11f, 0.24f, 0.2f},
+            .hover = {0, 0, 0, 0.055f},
+            .pressed = {0, 0, 0, 0.1f},
+            .selection = hex(0x514DC9, 0.18f),
+            .closeHover = hex(0xBA3F57),
+        };
+    }
     if (style == ThemeStyle::Solid) {
         return {
             .window = hex(0xEEF0F2),
@@ -853,6 +893,8 @@ Theme Theme::blend(const Theme& a, const Theme& b, float t) {
         r.chart.series[i] = color(a.chart.series[i], b.chart.series[i]);
     r.chart.barRadius = radius(a.chart.barRadius, b.chart.barRadius);
     r.dock.tabRadius = radius(a.dock.tabRadius, b.dock.tabRadius);
+    r.dock.floatingOpacity = number(a.dock.floatingOpacity, b.dock.floatingOpacity);
+    r.frame.popupOpacity = number(a.frame.popupOpacity, b.frame.popupOpacity);
     const paint::Lighting& la = a.lighting;
     const paint::Lighting& lb = b.lighting;
     r.lighting = {number(la.x, lb.x), number(la.y, lb.y), number(la.z, lb.z), number(la.ambient, lb.ambient),

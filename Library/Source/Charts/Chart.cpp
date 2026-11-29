@@ -277,6 +277,7 @@ void Chart::paintToolTip(PaintContext& context, Point at, const std::string& tit
     float y = std::clamp(at.y - box.height / 2, 2.0f, std::max(2.0f, room.height - box.height - 2));
     const Rect r{x, y, box.width, box.height};
     const float radius = std::min(theme.frame.popupRadius, 8.0f);
+    const auto tooltip = p.markHere();
     p.drawShadow({r.x, r.y + 2, r.width, r.height}, radius, 10, Color{0, 0, 0, theme.isDark() ? 0.45f : 0.18f});
     p.fillRoundedRect(r, radius, tip.background);
     p.strokeRoundedRect(r, radius, 1, tip.border);
@@ -300,6 +301,8 @@ void Chart::paintToolTip(PaintContext& context, Point at, const std::string& tit
         drawText(context, row.value, {end, ty}, tip.text, 0, {rtl ? 0.0f : 1.0f, 0});
         ty += line;
     }
+    if (theme.frame.popupOpacity < 1)
+        p.fade(tooltip, theme.frame.popupOpacity);
 }
 
 // ---- helpers ----

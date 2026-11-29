@@ -290,6 +290,7 @@ struct DockStyle {
     // of it as high, joined to it as a folder's tab is (its face the slab's, no seam), the other tabs on the window.
     Bevel islandBevel;
     DockTransition transition = DockTransition::Standard;    // how a panel moves as it docks or floats
+    float floatingOpacity = 1;     // requested from the window system for floating dock panels
 };
 
 // The major tabs in a window's title bar, as a browser's.
@@ -527,6 +528,7 @@ struct WindowButtonStyle {
 struct WindowFrameStyle {
     Color background;
     float popupRadius = 0;          // popups' windows (not menus') rounded by this, where the system rounds windows
+    float popupOpacity = 1;         // resting opacity of popup windows, including menus, tooltips and dialogs
     float windowRadius = 0;         // windows' (rounded where the system rounds them: Windows 11; 0: square)
     float resizeBorder = 6;         // dips along the edges that resize the window
     float contentInset = 4;         // around its content: the window's background, between it and the edges

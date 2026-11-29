@@ -119,6 +119,9 @@ private:
     std::unique_ptr<rhi::Texture> offscreenDepth_;
     std::unique_ptr<rhi::Texture> backdrop_;
     Window* owner_ = nullptr;                           // a tool window's, a popup's
+    bool floatingDock_ = false;
+    float dockDragOpacity_ = 1;
+    void applyDockOpacity();
     bool popup_ = false;
     bool tooltip_ = false;                              // a popup that takes no input
     bool modal_ = false;                                // a popup the other windows wait for
@@ -131,6 +134,7 @@ private:
     std::function<void(const std::string&)> imageSaved_;
     // a popup coming in: faded in, its content sliding `slide_` dips to its place
     void entering();
+    void applyPopupOpacity();
     void roundCorners();                // a popup's: as the theme says, or as it was asked
     std::optional<float> popupRadius_;
     Animation entrance_{[this] { entering(); }};

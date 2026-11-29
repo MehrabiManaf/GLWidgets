@@ -6,6 +6,7 @@
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Text/GlyphAtlas.hpp>
+#include <GLWidgets/Widgets/Docking.hpp>
 #include <GLWidgets/Widgets/DockingHost.hpp>
 #include <GLWidgets/Widgets/Icon.hpp>
 #include <GLWidgets/Widgets/ImageStore.hpp>
@@ -147,10 +148,12 @@ struct Application::Impl final : DockingHost {
         context->theme = theme;
         for (const auto& w : opened) {
             w->roundCorners();
+            if (w->floatingDock_) w->applyDockOpacity();
             w->root_.styleChanged();
         }
         for (const auto& w : popups) {
             w->roundCorners();
+            w->applyPopupOpacity();
             w->root_.styleChanged();
         }
     }
@@ -792,8 +795,10 @@ struct Application::Impl final : DockingHost {
     }
 
     void setWindowOpacity(const UiRoot& root, float opacity) override {
-        if (Window* w = find(root))
-            w->window_->setOpacity(opacity);
+        if (Window* w = find(root)) {
+            w->dockDragOpacity_ = opacity;
+            w->applyDockOpacity();
+        }
     }
 
     void showWindowPreview(std::optional<Point> position, Size size) override {
@@ -828,6 +833,8 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
                bool focus)
     : app_(app), root_(*app.impl_->context, this), owner_(owner) {
     Application::Impl& impl = *app.impl_;
+    if (const auto* dock = dynamic_cast<const DockArea*>(content.get()))
+        floatingDock_ = dock->floating();
     title_ = options.title;
     window_ = impl.platform->createWindow({.title = impl.translator->resolve(title_),
                                            .size = options.size,
@@ -859,6 +866,7 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
     });
     root_.setSize(window_->size());
     root_.setScale(window_->scale());
+    if (floatingDock_) applyDockOpacity();
     if (!overlay)
         window_->show(focus);
 }
@@ -922,8 +930,16 @@ Window::Window(Application& app, PopupRequest request, Window& parent)
             entrance_.animateTo(ui.scheduler, 1, entranceKind_ == PopupEntrance::Land ? ui.theme.motion.slow : ui.theme.motion.normal,
                                 Easing::Linear);
         entering();
+    } else {
+        entrance_.set(1);
+        applyPopupOpacity();
     }
     window_->show(!request.tooltip);
+}
+
+void Window::applyDockOpacity() {
+    const float resting = floatingDock_ ? app_.impl_->context->theme.dock.floatingOpacity : 1.0f;
+    window_->setOpacity(std::clamp(std::min(resting, dockDragOpacity_), 0.0f, 1.0f));
 }
 
 void Window::roundCorners() {
@@ -939,15 +955,20 @@ void Window::roundCorners() {
     root_.setWindowRadius(rounded ? radius : 0.0f);
 }
 
+void Window::applyPopupOpacity() {
+    const float shown = entrance_.value();
+    const float fade = entranceKind_ == PopupEntrance::Slide ? shown : std::min(1.0f, shown * 4);
+    const float resting = app_.impl_->context->theme.frame.popupOpacity;
+    window_->setOpacity(fade * std::clamp(resting, 0.0f, 1.0f));
+}
+
 void Window::entering() {
     const float shown = entrance_.value();
+    applyPopupOpacity();
     if (entranceKind_ == PopupEntrance::Slide) {
-        window_->setOpacity(shown);
         root_.setContentShift(slide_ * (1 - shown));
         return;
     }
-    // its window there at once, nearly (what is in it comes in)
-    window_->setOpacity(std::min(1.0f, shown * 4));
     const Rect all{0, 0, root_.size().width, root_.size().height};
     if (shown >= 1) {
         root_.setContentArrival(std::nullopt);
