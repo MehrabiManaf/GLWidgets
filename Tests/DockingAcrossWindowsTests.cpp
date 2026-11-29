@@ -1801,6 +1801,74 @@ TEST(aPanelDockedBackByItsCommandGoesWhereItWas) {
     }
 }
 
+TEST(aClosedPanelReopensBesideItsSavedNeighbourAfterRestoring) {
+    Screen first;
+    Tools before(first, {0, 0});
+    DockTabs& neighbour = before.area->addPanel(panel("details"), before.graph, DockSide::End);
+    DockTabs& hidden = before.area->addPanel(panel("debugger"), &neighbour, DockSide::End, 0.4f);
+    hidden.setTabBarHidden(true);
+    first.layout();
+    const float width = hidden.size().width;
+    before.area->closePanel("debugger");
+    const std::string saved = before.area->saveLayout();
+
+    Screen second;
+    Tools after(second, {0, 0});
+    after.area->addPanel(panel("details"), after.graph, DockSide::End);
+    CHECK(after.area->restoreLayout(saved));
+    CHECK(after.area->hasRememberedPlacement("debugger"));
+    DockTabs& reopened = after.area->reopenPanel(panel("debugger"));
+    second.layout();
+    auto* beside = after.area->tabsOf("details");
+    CHECK(beside && &reopened != beside && reopened.parent() == beside->parent());
+    CHECK(beside && reopened.mapToRoot({}).x > beside->mapToRoot({}).x);
+    CHECK(std::abs(reopened.size().width - width) < 2);
+    CHECK(reopened.tabBarHidden());
+}
+
+TEST(aFloatedToolbarKeepsItsContentHeightAndRestoresAboveTheCenter) {
+    Screen first;
+    Tools before(first, {0, 0});
+    before.area->setCenterFixed(true);
+    auto bar = std::make_unique<ToolBar>();
+    auto* toolbar = bar.get();
+    before.area->addToolBar("toolbar", "Toolbar", std::move(bar));
+    first.layout();
+    auto* original = before.area->tabsOf("toolbar");
+    auto* split = dynamic_cast<DockSplit*>(original->parent());
+    CHECK(split);
+    if (split) split->resizePane(*original, 49);
+    first.layout();
+    const float thickness = toolbar->size().height;
+    before.area->toggleFloating("toolbar");
+    first.layout();
+    auto* floated = before.area->tabsOf("toolbar");
+    CHECK(floated && floated->area()->floating());
+    CHECK(std::abs(toolbar->size().height - thickness) < 1);
+    CHECK(floated && floated->size().height < 100);
+    if (!floated || !floated->root()) return;
+    const Point drop = before.graph->mapToRoot(before.graph->guide(DockSide::Top).center()) + before.window->position;
+    first.drag(*first.find(*floated->root()), panelTab(first, *before.area, "toolbar"), drop);
+    first.closeWindows();
+    first.layout();
+    auto* docked = before.area->tabsOf("toolbar");
+    CHECK(docked && docked->parent() == before.graph->parent());
+    if (docked) docked->setTabBarHidden(false);
+    const std::string saved = before.area->saveLayout();
+
+    Screen second;
+    Tools after(second, {0, 0});
+    after.area->setCenterFixed(true);
+    after.area->addToolBar("toolbar", "Toolbar", std::make_unique<ToolBar>());
+    CHECK(after.area->restoreLayout(saved));
+    second.layout();
+    auto* restored = after.area->tabsOf("toolbar");
+    auto* graph = after.area->tabsOf("graph");
+    CHECK(restored && graph && restored->parent() == graph->parent());
+    CHECK(restored && graph && restored->mapToRoot({}).y < graph->mapToRoot({}).y);
+    CHECK(restored && !restored->tabBarHidden());
+}
+
 TEST(aPanelDroppedOnAWindowsEdgeGoesAlongAllOfIt) {
     Screen screen;
     Tools t(screen, {0, 0});

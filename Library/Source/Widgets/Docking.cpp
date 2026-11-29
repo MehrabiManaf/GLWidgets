@@ -49,6 +49,8 @@ struct DockGroup {
         DockSide side = DockSide::End;
         float share = 0.3f;
         float stretch = 0;      // its stretch, where its split stayed (with others): all of it as it was again
+        std::size_t siblingDepth = 0;  // from the anchor panel to the pane next to this one
+        bool tabBarHidden = false;
     };
     std::map<std::string, Place, std::less<>> places;
 };
@@ -645,8 +647,8 @@ std::unique_ptr<Widget> buildNode(const json::Value& saved, std::map<std::string
         return nullptr;
     tabs->setActive(std::min(static_cast<std::size_t>(std::max(0.0f, numberOf(saved.member("active"), 0))), tabs->count() - 1));
     const json::Value* hidden = saved.member("hidden");
-    if (const bool* yes = hidden ? std::get_if<bool>(&hidden->data) : nullptr)
-        tabs->setTabBarHidden(*yes && barsHide);
+    const bool* yes = hidden ? std::get_if<bool>(&hidden->data) : nullptr;
+    tabs->setTabBarHidden(yes && *yes && barsHide);
     tabs->setStretch(share);
     return tabs;
 }
@@ -1717,6 +1719,10 @@ DockTabs& DockArea::reopenPanel(DockPanel panel) {
     return tabs;
 }
 
+bool DockArea::hasRememberedPlacement(std::string_view id) const {
+    return group_->places.contains(id);
+}
+
 void DockArea::closePanel(std::string_view id) {
     auto close = [this, id = std::string(id)] {
         DockTabs* tabs = tabsOf(id);
@@ -1724,7 +1730,7 @@ void DockArea::closePanel(std::string_view id) {
             return;
         DockArea* handling = group_->home ? group_->home : this;
         if (handling->onPanelClosing_) handling->onPanelClosing_(id);
-        if (!tabs->area()->floating()) rememberPlace(*tabs, id);
+        if (!tabs->area()->floating() && !tabs->area()->fixedStack(tabs)) rememberPlace(*tabs, id);
         DockArea* from = tabs->area();
         from->beginReflow(tabs->style().rising);
         DockPanel panel = tabs->take(*tabs->indexOf(id));
@@ -1873,6 +1879,7 @@ void DockArea::rememberPlace(const DockTabs& source, const std::string& id) {
     if (!index)
         return;
     DockGroup::Place place;
+    place.tabBarHidden = source.tabBarHidden();
     if (source.count() > 1) {
         // in its stack, by a panel staying in it
         place.stackmate = source.panelId(*index > 0 ? *index - 1 : *index + 1);
@@ -1895,20 +1902,28 @@ void DockArea::rememberPlace(const DockTabs& source, const std::string& id) {
         place.share = mine / (mine + theirs);
         if (split->children().size() > 2)
             place.stretch = source.stretch() > 0 ? source.stretch() : 1.0f;
-        bool holdsCenter = false;
-        for (const Widget* w = center_; w && !holdsCenter; w = w->parent())
-            holdsCenter = w == &sibling;
-        if (holdsCenter) {
-            place.besideCenter = true;
-        } else {
-            forEachTabs(sibling, [&](DockTabs& tabs) {
-                if (place.beside.empty() && tabs.count() > 0)
-                    place.beside = tabs.panelId(0);
-            });
-            if (place.beside.empty())
-                return;
+        const Widget* anchor = nullptr;
+        for (const Widget* w = center_; w; w = w->parent()) {
+            if (w == &sibling) {
+                place.besideCenter = true;
+                anchor = center_;
+                break;
+            }
         }
+        if (!anchor) {
+            forEachTabs(sibling, [&](DockTabs& tabs) {
+                if (!anchor && tabs.count() > 0) {
+                    place.beside = tabs.panelId(0);
+                    anchor = &tabs;
+                }
+            });
+        }
+        if (!anchor)
+            return;
+        for (const Widget* w = anchor; w != &sibling; w = w->parent())
+            ++place.siblingDepth;
     } else {
+        group_->places.erase(id);
         return;         // alone in its area: wherever it goes
     }
     group_->places[id] = std::move(place);
@@ -1929,15 +1944,14 @@ DockTabs& DockArea::placeBack(DockPanel panel) {
     Widget* target = place.besideCenter ? center_ : place.beside.empty() ? nullptr : tabsOf(place.beside);
     if (!target || target->root() != root())
         return addPanel(std::move(panel));
-    // what was beside it: out of the splits across its way it went into since
-    const Orientation way = place.side == DockSide::Start || place.side == DockSide::End ? Orientation::Horizontal : Orientation::Vertical;
-    while (auto* split = dynamic_cast<DockSplit*>(target->parent())) {
-        if (split->orientation() == way)
-            break;
+    for (std::size_t depth = 0; depth < place.siblingDepth; ++depth) {
+        auto* split = dynamic_cast<DockSplit*>(target->parent());
+        if (!split) break;
         target = split;
     }
     const float kept = target->stretch();
     DockTabs& placed = insertBeside(std::move(panel), *target, place.side, place.share);
+    placed.setTabBarHidden(place.tabBarHidden);
     if (place.stretch > 0 && placed.parent() == target->parent()) {
         // into the split it left, which stayed: as it was there, the others too (their room not shared again)
         target->setStretch(kept);
@@ -2044,6 +2058,15 @@ DockArea* DockArea::floatPanel(const std::string& id, Point position, Size size,
     from->beginReflow(source->style().rising);
     if (!from->floating_)
         from->rememberPlace(*source, id);       // docked back by its window's button: there again
+    if (source->toolbarOnly()) {
+        const auto& toolbar = static_cast<const ToolBar&>(*source->panelContent(*source->indexOf(id)));
+        const bool vertical = toolbar.dockedVertically();
+        const float preferred = vertical ? toolbar.sizeHint().width : toolbar.sizeHint().height;
+        const auto margins = toolbar.margin();
+        if (vertical) size.width = std::max(size.width, toolbar.size().height + margins.horizontal() + 2);
+        const float frame = 2 * context()->theme.frame.contentInset;
+        size.height = std::max(toolbar.leastSize().height, preferred) + margins.vertical() + source->style().tabHeight + 1 + frame;
+    }
     DockPanel panel = source->take(*source->indexOf(id));
     prune(*source);
     std::unique_ptr<DockArea> area = makeSibling(nullptr);
@@ -2851,6 +2874,22 @@ std::string DockArea::saveLayout() const {
         writeNode(out, *n, center_);
     else
         out = "{\"tabs\":[]}";
+    if (!floating_ && group_->home == this) {
+        json::Object placements;
+        for (const auto& [id, place] : group_->places) {
+            if (auto* tabs = tabsOf(id); tabs && !tabs->area()->floating()) continue;
+            placements.emplace_back(id, json::Value{json::Object{
+                {"stackmate", {place.stackmate}}, {"index", {static_cast<double>(place.index)}}, {"beside", {place.beside}},
+                {"besideCenter", {place.besideCenter}}, {"side", {static_cast<double>(place.side)}}, {"share", {static_cast<double>(place.share)}},
+                {"stretch", {static_cast<double>(place.stretch)}}, {"siblingDepth", {static_cast<double>(place.siblingDepth)}},
+                {"tabBarHidden", {place.tabBarHidden}}
+            }});
+        }
+        if (!placements.empty()) {
+            out.pop_back();
+            out += ",\"placements\":" + json::write(json::Value{std::move(placements)}) + '}';
+        }
+    }
     return out;
 }
 
@@ -2908,6 +2947,33 @@ bool DockArea::restoreLayout(std::string_view layout, std::string* error) {
             *error = saved ? message : "not JSON: " + message;
         return false;
     }
+    if (const auto* value = saved->member("placements"); value && value->object() && !floating_) {
+        for (const auto& [id, item] : *value->object()) {
+            if (!item.object()) continue;
+            const auto text = [&](std::string_view name) {
+                const auto* part = item.member(name);
+                return part && part->string() ? *part->string() : std::string{};
+            };
+            const auto flag = [&](std::string_view name) {
+                const auto* part = item.member(name);
+                const bool* b = part ? std::get_if<bool>(&part->data) : nullptr;
+                return b && *b;
+            };
+            DockGroup::Place place;
+            place.stackmate = text("stackmate");
+            place.index = static_cast<std::size_t>(std::clamp(numberOf(item.member("index"), 0), 0.0f, 65535.0f));
+            place.beside = text("beside");
+            place.besideCenter = flag("besideCenter");
+            const float side = numberOf(item.member("side"), 0);
+            if (side < 0 || side > static_cast<float>(DockSide::Bottom)) continue;
+            place.side = static_cast<DockSide>(side);
+            place.share = std::clamp(numberOf(item.member("share"), 0.3f), 0.05f, 0.95f);
+            place.stretch = std::max(0.0f, numberOf(item.member("stretch"), 0));
+            place.siblingDepth = static_cast<std::size_t>(std::clamp(numberOf(item.member("siblingDepth"), 0), 0.0f, 65535.0f));
+            place.tabBarHidden = flag("tabBarHidden");
+            group_->places.insert_or_assign(id, std::move(place));
+        }
+    }
     // every panel out, the tree made again from the layout, those it does not name in the first stack
     std::map<std::string, DockPanel> panels;
     if (Widget* n = node()) {
@@ -2948,6 +3014,10 @@ bool DockArea::restoreLayout(std::string_view layout, std::string* error) {
         addPanel(std::move(panel));
     if (first && first == firstSideTabs())
         first->setActive(shown);
+    if (reflow_.running()) {
+        reflow_.set(1);
+        reflowStepped();   // the old tree's geometry cannot animate the restored one
+    }
     return true;
 }
 

@@ -289,6 +289,7 @@ public:
         Widget* nextTo = nullptr, DockSide side = DockSide::Top, float share = 0.05f, bool closable = false);
     // Reopens a closed panel beside its previous neighbours, falling back to addPanel when they are gone.
     DockTabs& reopenPanel(DockPanel panel);
+    bool hasRememberedPlacement(std::string_view id) const;
     // Takes the panel `id` out: its content goes back to the caller (none when there is no such panel).
     std::unique_ptr<Widget> removePanel(std::string_view id);
     // The panel `id` known by `newId` from now on (saved layouts too), its tab showing `title`, where it is. False when
@@ -319,7 +320,7 @@ public:
     }
     const std::function<void(const std::string&, std::vector<MenuItem>&)>& onTabMenu() const { return onTabMenu_; }
 
-    // The arrangement as JSON: nodes, their shares, the panels of each stack by id, the tab shown. Not the floating windows'.
+    // The arrangement as JSON, including where closed panels reopen. Floating windows have their own layouts.
     std::string saveLayout() const;
     // Arranges the panels it has as `layout` (from saveLayout) says. Panels it does not name go in the first stack; names
     // of panels it does not have are passed over. False, and `error`, when `layout` is not a layout (nothing changes).
