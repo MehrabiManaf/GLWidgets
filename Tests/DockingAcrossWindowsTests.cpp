@@ -15,6 +15,7 @@
 #include <GLWidgets/Widgets/MajorTabs.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 #include <GLWidgets/Widgets/ToolBar.hpp>
+#include <GLWidgets/Widgets/TreeView.hpp>
 #include <GLWidgets/Widgets/WindowFrame.hpp>
 #include <GLWidgets/Widgets/Workspace.hpp>
 
@@ -30,12 +31,13 @@ using namespace glw;
 
 namespace {
 
-// The windows: a screen of dips (one screen unit per dip), the one in front first.
+// The windows on a pretend desktop, with the one in front first.
 struct Screen final : DockingHost {
     struct Win {
         tests::FakeHost host;               // its closeWindow counts: closing
         std::unique_ptr<UiRoot> root;
         Point position;
+        float screenUnitsPerDip = 1;
         bool visible = true;
         float opacity = 1;
         bool closing = false;
@@ -112,18 +114,22 @@ struct Screen final : DockingHost {
             w->root->layout();
     }
 
+    Point fromScreen(const Win& w, Point point) const {
+        return (point - w.position) * (1 / w.screenUnitsPerDip);
+    }
+
     // The mouse, at `screen`, given to `w` (the window it was pressed in).
     void press(Win& w, Point screen) {
         mouse = screen;
-        w.root->dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, true, 1, screen - w.position});
+        w.root->dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, true, 1, fromScreen(w, screen)});
     }
     void moveTo(Win& w, Point screen) {
         mouse = screen;
-        w.root->dispatch(platform::MouseMoved{1, screen - w.position});
+        w.root->dispatch(platform::MouseMoved{1, fromScreen(w, screen)});
     }
     void release(Win& w, Point screen) {
         mouse = screen;
-        w.root->dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, false, 1, screen - w.position});
+        w.root->dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, false, 1, fromScreen(w, screen)});
     }
     void drag(Win& w, Point from, Point to) {
         press(w, from);
@@ -141,14 +147,14 @@ struct Screen final : DockingHost {
     Point mouseOnScreen() const override { return mouse; }
     Point toScreen(const UiRoot& root, Point point) const override {
         const Win* w = find(root);
-        return w ? point + w->position : point;
+        return w ? point * w->screenUnitsPerDip + w->position : point;
     }
     Hit windowAt(Point screen, const UiRoot* except) const override {
         for (const auto& w : all) {
             const Size size = w->root->size();
             if (w->root.get() != except && w->visible && !closing(*w) &&
-                Rect{w->position.x, w->position.y, size.width, size.height}.contains(screen))
-                return {w->root.get(), screen - w->position};
+                Rect{0, 0, size.width, size.height}.contains(fromScreen(*w, screen)))
+                return {w->root.get(), fromScreen(*w, screen)};
         }
         return {};
     }
@@ -1296,17 +1302,22 @@ TEST(aDockedTabFadesThePageItCoversWithoutKeepingItInteractive) {
     const int before = background.lastPaint;
     t.window->root->paint(list);
     CHECK(!background.visible() && background.lastPaint > before);
-    CHECK(foreground.lastPaint > background.lastPaint);
+    CHECK(foreground.lastPaint < background.lastPaint);
     CHECK(t.window->root->widgetAt(foreground.mapToRoot({10, 10})) == &foreground);
     CHECK(!t.window->root->needsPaint());
     background.invalidatePaint();
     CHECK(t.window->root->needsPaint());
+    tests::advance(screen.context.theme.dock.landing / 4);
+    t.window->root->paint(list);
     const int during = background.lastPaint;
+    tests::advance(screen.context.theme.dock.landing / 4);
+    t.window->root->paint(list);
+    CHECK(foreground.lastPaint > background.lastPaint && background.lastPaint == during);
+    background.invalidatePaint();
+    CHECK(!t.window->root->needsPaint());
     tests::advance(std::chrono::seconds(1));
     t.window->root->paint(list);
     CHECK(background.lastPaint == during);
-    background.invalidatePaint();
-    CHECK(!t.window->root->needsPaint());
     tests::testScheduler().setAnimationsEnabled(false);
 }
 
@@ -1378,11 +1389,15 @@ TEST(aChartReplaysItsEntranceWhenItsPanelFloatsOrLands) {
     CHECK(gauge.root() == t.window->root.get());
     gauge.root()->paint(list);
     CHECK(gauge.entranceProgress() == 0 && hidden.entranceProgress() == 1);
-    const auto duration = std::max(gauge.entranceDuration(), Duration(screen.context.theme.dock.landing));
-    const auto half = duration / 2;
-    tests::advance(half);
+    const Duration landing = screen.context.theme.dock.landing;
+    const Duration delay = landing * 2 / 3 * 55 / 100;
+    const Duration contentDuration = std::max(landing - delay, gauge.entranceDuration() * 3 / 4);
+    tests::advance(delay / 2);
+    gauge.root()->paint(list);
+    CHECK(gauge.entranceProgress() == 0 && hidden.entranceProgress() == 1);
+    tests::advance(delay - delay / 2 + contentDuration / 2);
     CHECK(std::abs(gauge.entranceProgress() - 0.5f) < 0.01f);
-    tests::advance(duration - half);
+    tests::advance(contentDuration - contentDuration / 2);
     checkReady();
     tests::testScheduler().setAnimationsEnabled(false);
 }
@@ -1461,9 +1476,7 @@ TEST(whereTheSystemCarriesDragsSomethingGoesIntoAnotherWindow) {
     CHECK(!t.from->root->dragging() && t.screen.captures == 0);
 }
 
-// Its floating window dragged by its title and let go on a guide: what lands starts where the window was when it was let
-// go, as large as it was showing there (seen from the camera), and grows to its place.
-TEST(aFloatingWindowLetGoOnAGuideLandsFromWhereItWas) {
+TEST(aMergedTabLandsWhileTheDestinationStackStaysPut) {
     tests::testScheduler().setAnimationsEnabled(true);
     Screen screen;
     screen.context.theme = Theme::dark(ThemeStyle::Solid);
@@ -1486,41 +1499,38 @@ TEST(aFloatingWindowLetGoOnAGuideLandsFromWhereItWas) {
     screen.moveTo(floating, {title.x + 10, title.y});
     const Point graphMiddle = t.graph->mapToRoot(t.graph->guide(DockSide::Center).center()) + t.window->position;
     screen.moveTo(floating, graphMiddle);
-    // Only the panel content joins the existing stack.
-    const Widget& previousContent = *stack.panelContent(stack.active());
-    const Point corner = previousContent.mapToRoot({}) + floating.position;
-    const Rect was{corner.x, corner.y, previousContent.size().width, previousContent.size().height};
+    const Point previousTab = tab.mapToRoot({}) + floating.position - t.window->position;
     screen.release(floating, graphMiddle);
     screen.closeWindows();
     screen.layout();
     paint::DrawList list;
-    t.window->root->paint(list);
-    auto marker = [&] {
-        auto it = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [](const paint::SceneVertex& v) {
-            return v.color == paint::packColor({1, 0, 1, 1});
+    const auto marker = [&] {
+        return std::any_of(list.sceneVertices.begin(), list.sceneVertices.end(), [](const paint::SceneVertex& v) {
+            return (v.color & 0x00ffffffu) == (paint::packColor({1, 0, 1, 1}) & 0x00ffffffu) && (v.color >> 24) > 0;
         });
-        CHECK(it != list.sceneVertices.end());
-        return it == list.sceneVertices.end() ? paint::SceneVertex{} : *it;
     };
-    const auto first = marker();
-    const auto slab = list.sceneVertices.front();
-    tests::advance(screen.context.theme.dock.landing + std::chrono::milliseconds(50));
     t.window->root->paint(list);
-    const auto landed = marker();
-    const auto settledSlab = list.sceneVertices.front();
-    CHECK(std::equal(slab.center, slab.center + 3, settledSlab.center));
-    CHECK(std::equal(slab.halfSize, slab.halfSize + 3, settledSlab.halfSize));
-    const Widget& content = *t.graph->panelContent(t.graph->active());
-    const Point origin = content.mapToRoot({});
-    const Rect area{origin.x, origin.y, content.size().width, content.size().height};
-    const float sx = std::min(was.width / area.width, was.height / area.height), sy = sx;
-    const Point expected{was.center().x + (landed.center[0] - area.center().x) * sx, was.center().y + (landed.center[1] - area.center().y) * sy};
-    const float eye = 0.9f * std::max(t.window->root->size().width, t.window->root->size().height);
-    const float k = eye / (eye - (first.center[2] + first.halfSize[2]));
-    const Point middle{t.window->root->size().width / 2, t.window->root->size().height / 2};
-    const Point seen{middle.x + (first.center[0] - middle.x) * k, middle.y + (first.center[1] - middle.y) * k};
-    CHECK(std::abs(seen.x - expected.x) < 1 && std::abs(seen.y - expected.y) < 1);
-    CHECK(std::abs(first.halfSize[0] * k - landed.halfSize[0] * sx) < 1 && std::abs(first.halfSize[1] * k - landed.halfSize[1] * sy) < 1);
+    CHECK(!marker());
+    const auto slab = list.sceneVertices.front();
+    const auto arrival = t.graph->tabArrival(t.graph->active());
+    CHECK(arrival && arrival->progress == 0 && arrival->opacity < 0.3f && arrival->from);
+    if (arrival && arrival->from) {
+        CHECK(std::abs(arrival->from->x - previousTab.x) < 1);
+        CHECK(std::abs(arrival->from->y - previousTab.y) < 1);
+    }
+    tests::advance(screen.context.theme.dock.landing / 2);
+    t.window->root->paint(list);
+    const auto halfway = t.graph->tabArrival(t.graph->active());
+    CHECK(halfway && halfway->progress > 0 && halfway->opacity == 1);
+    CHECK(marker());
+    const auto foreground = list.foregroundStart;
+    CHECK(foreground < list.commands.size());
+    const auto landedSlab = list.sceneVertices.front();
+    CHECK(std::equal(slab.center, slab.center + 3, landedSlab.center));
+    CHECK(std::equal(slab.halfSize, slab.halfSize + 3, landedSlab.halfSize));
+    tests::advance(screen.context.theme.dock.landing);
+    t.window->root->paint(list);
+    CHECK(marker() && !t.graph->tabArrival(t.graph->active()));
     tests::testScheduler().setAnimationsEnabled(false);
 }
 
@@ -1538,6 +1548,217 @@ void floatAndDockBack(Screen& screen, DockArea& area, const std::string& id) {
 }
 
 } // namespace
+
+TEST(aDockedStackLeadsItsTabAndContentByTwoShortIntervals) {
+    struct Page : Widget {
+        int frames = 0;
+        void paint(PaintContext&) override { ++frames; }
+    };
+    tests::testScheduler().setAnimationsEnabled(true);
+    Screen screen;
+    screen.context.theme = Theme::dark(ThemeStyle::Solid);
+    auto made = std::make_unique<Page>();
+    Page& page = *made;
+    Tools t(screen, {0, 0}, {"palette", "Palette", std::move(made)});
+    t.area->setLandingMotion(LandingMotion::Cascade);
+    t.area->toggleFloating("palette");
+    tests::advance(std::chrono::seconds(2));
+    t.area->tabsOf("palette")->area()->toggleFloating("palette");
+    screen.closeWindows();
+    auto& stack = *t.area->tabsOf("palette");
+    const auto tab = [&] { return stack.tabArrival(stack.active()); };
+    paint::DrawList list;
+    const int frames = page.frames;
+    t.window->root->paint(list);
+    CHECK(tab() && tab()->opacity == 0 && page.frames == frames);
+
+    const Duration quarter = Duration(screen.context.theme.dock.landing) / 4;
+    tests::advance(quarter);
+    t.window->root->paint(list);
+    CHECK(tab() && tab()->opacity == 0 && tab()->progress == 0 && page.frames == frames);
+    tests::advance(quarter / 3);
+    t.window->root->paint(list);
+    CHECK(tab() && tab()->progress > 0 && page.frames == frames);
+    tests::advance(quarter - quarter / 3);
+    t.window->root->paint(list);
+    CHECK(tab() && tab()->opacity == 1 && page.frames > frames);
+
+    // The whole group stays above the neighbours while its content finishes.
+    tests::advance(quarter);
+    t.window->root->paint(list);
+    CHECK(!tab() && list.foregroundStart < list.commands.size());
+    tests::advance(quarter + std::chrono::milliseconds(1));
+    t.window->root->paint(list);
+    CHECK(!tab() && list.foregroundStart == std::numeric_limits<std::size_t>::max());
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(systemDockingUsesTheLocalDropAndLiftsControlsBeforeTheySettle) {
+    struct Marker final : Widget {
+        void paint(PaintContext& context) override {
+            context.painter.drawBrick({.center = {size().width / 2, size().height / 2, 0},
+                                       .halfSize = {8, 5, 1}, .color = {1, 0, 1, 1}, .shadow = 0});
+        }
+    };
+    tests::testScheduler().setAnimationsEnabled(true);
+    Screen screen;
+    screen.places = false;
+    screen.carries = true;
+    screen.context.theme = Theme::dark(ThemeStyle::Solid);
+    screen.context.theme.dock.variedArrivals = false;
+    Tools t(screen, {0, 0}, {"palette", "Palette", std::make_unique<Marker>()});
+    t.area->toggleFloating("palette");
+    DockTabs& floatingStack = *t.area->tabsOf("palette");
+    auto& floating = *screen.find(*floatingStack.root());
+    const auto depth = [](UiRoot& root) -> std::optional<float> {
+        paint::DrawList list;
+        root.paint(list);
+        const auto marker = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [](const auto& v) {
+            return (v.color & 0x00ffffffu) == (paint::packColor({1, 0, 1, 1}) & 0x00ffffffu);
+        });
+        return marker == list.sceneVertices.end() ? std::nullopt : std::optional<float>{marker->center[2]};
+    };
+
+    tests::advance(screen.context.theme.dock.rising / 3);
+    const auto rising = depth(*floating.root);
+    CHECK(rising && *rising < 0);
+    tests::advance(std::chrono::seconds(2));
+    screen.layout();
+
+    const Point grab = panelTab(screen, *floatingStack.area(), "palette");
+    screen.press(floating, grab);
+    screen.moveTo(floating, {grab.x + 10, grab.y});
+    screen.moveTo(floating, {grab.x + 900, grab.y + 900});
+    CHECK(screen.systemDrag);
+    if (auto drag = std::exchange(screen.systemDrag, std::nullopt)) {
+        const Point drop = t.graph->mapToRoot(t.graph->guide(DockSide::Center).center());
+        drag->moved(t.window->root.get(), drop);
+        drag->ended(t.window->root.get(), drop);
+        screen.closeWindows();
+        const auto arrival = t.graph->tabArrival(t.graph->active());
+        CHECK(arrival && arrival->landing == LandingMotion::LiftAndSettle && arrival->localDrop == drop);
+        const Duration total = screen.context.theme.dock.landing;
+        const Duration delay = total * 2 / 3 * 55 / 100;
+        tests::advance(delay + std::chrono::milliseconds(5));
+        const auto start = depth(*t.window->root);
+        tests::advance((total - delay) / 5);
+        const auto high = depth(*t.window->root);
+        tests::advance(total);
+        const auto settled = depth(*t.window->root);
+        CHECK(start && std::abs(*start) < 5 && high && *high > 25 && settled && std::abs(*settled) < 0.01f);
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(dockAndFloatAnimationsKeepTreeRowsTogether) {
+    static constexpr Color upper{1, 0, 1, 1}, lower{0, 1, 1, 1};
+    struct RowMarker final : Widget {
+        void paint(PaintContext& context) override {
+            context.painter.drawBrick({.center = {4, 4, 0}, .halfSize = {4, 4, 1}, .color = lower, .shadow = 0});
+        }
+    };
+    struct FileView final : TreeView {
+        Widget& child = add(std::make_unique<RowMarker>());
+        void arrangeContent(const Rect& content) override {
+            TreeView::arrangeContent(content);
+            child.arrange({56, 126, 8, 8});
+        }
+        void paint(PaintContext& context) override {
+            context.painter.drawBrick({.center = {60, 30, 0}, .halfSize = {4, 4, 1}, .color = upper, .shadow = 0});
+        }
+    };
+
+    tests::testScheduler().setAnimationsEnabled(true);
+    Screen screen;
+    screen.context.theme = Theme::dark(ThemeStyle::Solid);
+    Tools t(screen, {0, 0}, {"palette", "Files", std::make_unique<FileView>()});
+    t.area->setLandingMotion(LandingMotion::Peel);
+    t.area->setRisingMotion(RisingMotion::Pivot);
+
+    const auto checkRows = [&](UiRoot& root, bool expectTilt) {
+        paint::DrawList list;
+        root.paint(list);
+        const auto find = [&](Color c) {
+            return std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [&](const auto& v) {
+                return (v.color & 0x00ffffffu) == (paint::packColor(c) & 0x00ffffffu);
+            });
+        };
+        const auto a = find(upper), b = find(lower);
+        CHECK(a != list.sceneVertices.end() && b != list.sceneVertices.end());
+        if (a == list.sceneVertices.end() || b == list.sceneVertices.end()) return;
+        CHECK((std::abs(a->rotation[1]) > 0.01f) == expectTilt);
+        CHECK(std::equal(std::begin(a->rotation), std::end(a->rotation), std::begin(b->rotation)));
+        const auto y = [](const auto& v) {
+            const float perspective = v.eye[2] / (v.eye[2] - v.center[2]);
+            return v.eye[1] + (v.center[1] - v.eye[1]) * perspective;
+        };
+        CHECK(y(*a) < y(*b));
+    };
+
+    t.area->toggleFloating("palette");
+    auto* floating = t.area->tabsOf("palette")->area();
+    floating->root()->setSize({440, 360});
+    screen.layout();
+    tests::advance(screen.context.theme.dock.rising / 5);
+    checkRows(*floating->root(), true);
+    tests::advance(screen.context.theme.dock.rising);
+    floating->toggleFloating("palette");
+    screen.closeWindows();
+    const Duration duration = screen.context.theme.dock.landing;
+    tests::advance(duration / 2);
+    const auto tab = t.area->tabsOf("palette")->tabArrival(0);
+    CHECK(tab && tab->landing == LandingMotion::Peel);
+    checkRows(*t.window->root, false);
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(dockingProjectsAControlFromItsOldWindowAcrossDifferentScales) {
+    struct Marker final : Widget {
+        void paint(PaintContext& context) override {
+            context.painter.drawBrick({.center = {size().width / 2, size().height / 2, 0},
+                                       .halfSize = {8, 5, 1}, .color = {1, 0, 1, 1}, .shadow = 0});
+        }
+    };
+    tests::testScheduler().setAnimationsEnabled(true);
+    Screen screen;
+    screen.context.theme = Theme::dark(ThemeStyle::Solid);
+    screen.context.theme.dock.variedArrivals = false;
+    auto item = std::make_unique<Marker>();
+    Widget& marker = *item;
+    Tools t(screen, {0, 0}, {"palette", "Palette", std::move(item)});
+    t.window->screenUnitsPerDip = 1.25f;
+    t.area->toggleFloating("palette");
+    auto& floating = *screen.find(*marker.root());
+    floating.position = {240, 65};
+    floating.screenUnitsPerDip = 0.8f;
+    floating.root->setSize({375, 240});
+    tests::advance(std::chrono::seconds(2));
+    screen.layout();
+    const Point old = marker.mapToRoot({marker.size().width / 2, marker.size().height / 2});
+    const Point source = (screen.toScreen(*floating.root, old) - t.window->position) * (1 / t.window->screenUnitsPerDip);
+    t.area->tabsOf("palette")->area()->toggleFloating("palette");
+    screen.closeWindows();
+    const Duration duration = screen.context.theme.dock.landing;
+    tests::advance(duration * 2 / 3 * 55 / 100 + std::chrono::milliseconds(8));
+    paint::DrawList list;
+    t.window->root->paint(list);
+    CHECK(marker.root() == t.window->root.get());
+    const Point target = marker.mapToRoot({marker.size().width / 2, marker.size().height / 2});
+    CHECK(std::hypot(target.x - source.x, target.y - source.y) > 30);
+    const auto vertex = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [](const auto& v) {
+        return (v.color & 0x00ffffffu) == (paint::packColor({1, 0, 1, 1}) & 0x00ffffffu) && (v.color >> 24) > 0;
+    });
+    CHECK(vertex != list.sceneVertices.end());
+    if (vertex != list.sceneVertices.end()) {
+        const auto& v = *vertex;
+        CHECK(v.center[2] > 10);
+        const float projection = v.eye[2] / (v.eye[2] - v.center[2]);
+        const float x = v.eye[0] + (v.center[0] - v.eye[0]) * projection;
+        const float y = v.eye[1] + (v.center[1] - v.eye[1]) * projection;
+        CHECK(std::hypot(x - source.x, y - source.y) < 4);
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
 
 TEST(aPanelDockedBackByItsCommandGoesWhereItWas) {
     // alone in its stack, at the start of the graph's: there again, a stack of its own, its share kept
@@ -2149,7 +2370,7 @@ TEST(solidToolbarControlsTravelIndividuallyWhenFloatedAndDocked) {
         t.area->tabsOf("toolbar")->area()->toggleFloating("toolbar");
         screen.closeWindows();
         screen.layout();
-        tests::advance(screen.context.theme.dock.landing / 3);
+        tests::advance(screen.context.theme.dock.landing * 2 / 3);
         independent(markers(*t.window->root));
         tests::advance(std::chrono::seconds(1));
         const auto settled = markers(*t.window->root);
@@ -2199,7 +2420,9 @@ TEST(aTravellingChartKeepsItsOwnPieceMotionAndStableLayout) {
         auto style = screen.context.theme.chart;
         style.entrance = std::chrono::milliseconds(1200);
         chart.setStyle(style);
-        chart.setEntranceMotion(Chart::EntranceMotion::Rain);
+        using M = Chart::EntranceMotion;
+        const M requested = nested ? M::Spiral : M::Rain;
+        chart.setEntranceMotion(requested);
         std::unique_ptr<Widget> content;
         if (nested) {
             content = std::make_unique<Widget>();
@@ -2208,10 +2431,16 @@ TEST(aTravellingChartKeepsItsOwnPieceMotionAndStableLayout) {
         t.area->addPanel({"chart", "Chart", std::move(content)}, t.graph);
         screen.layout();
         tests::advance(std::chrono::seconds(2));
-        const auto checkFrame = [&] {
+        const auto checkFrame = [&](bool floating) {
             paint::DrawList list;
             chart.root()->paint(list);
-            CHECK(chart.entranceWay() == static_cast<int>(Chart::EntranceMotion::Rain));
+            const auto way = static_cast<M>(chart.entranceWay());
+            if (floating && requested == M::Rain) {
+                CHECK(way == M::Rise || way == M::Flip || way == M::Wave ||
+                      way == M::Spiral || way == M::Bank || way == M::Swing);
+            } else {
+                CHECK(way == requested);
+            }
             CHECK(std::abs(chart.entranceProgress() - 2.0f / 3.0f) < 0.01f);
             const auto marker = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [](const auto& v) {
                 return v.color == paint::packColor({1, 0, 1, 1});
@@ -2228,17 +2457,21 @@ TEST(aTravellingChartKeepsItsOwnPieceMotionAndStableLayout) {
         t.area->toggleFloating("chart");
         screen.layout();
         tests::advance(duration * 2 / 3);
-        checkFrame();
+        checkFrame(true);
         tests::advance(duration / 3);
         t.area->tabsOf("chart")->area()->toggleFloating("chart");
         screen.closeWindows();
         screen.layout();
         const auto finalSize = chart.size();
-        tests::advance(duration / 4);
+        const Duration landing = screen.context.theme.dock.landing;
+        const auto delay = landing * 2 / 3 * 55 / 100;
+        const auto contentDuration = std::max(landing - delay, duration * 3 / 4);
+        tests::advance(delay / 2);
         screen.layout();
         CHECK(chart.size() == finalSize);
-        tests::advance(duration * 2 / 3 - duration / 4);
-        checkFrame();
+        CHECK(chart.entranceProgress() == 0);
+        tests::advance(delay - delay / 2 + contentDuration * 2 / 3);
+        checkFrame(false);
     }
     tests::testScheduler().setAnimationsEnabled(false);
 }

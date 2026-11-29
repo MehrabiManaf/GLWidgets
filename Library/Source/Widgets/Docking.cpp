@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Widgets/Docking.hpp>
 
+#include "DockMotion.hpp"
+#include "MotionTiming.hpp"
+
 #include "Widgets/Json.hpp"
 #include "Widgets/TabPaint.hpp"
 
@@ -34,6 +37,8 @@ struct DockGroup {
     DockArea* home = nullptr;               // where floating windows go above (none once no area is left for it)
     std::vector<DockArea*> areas;           // with the floating windows' and, for Global, every window's
     DockingHost* host = nullptr;            // the last one the areas were shown with
+    std::optional<LandingMotion> landing;
+    std::optional<RisingMotion> rising;
     // Where a floating panel was docked (DockArea::rememberPlace), by its id: in a stack with `stackmate` at `index`; or
     // on `side` of the stack of `beside` (or of the center), with `share` of their room.
     struct Place {
@@ -110,7 +115,13 @@ protected:
                 context.painter.drawLine({size().width / 2 + offset, 9}, {size().width / 2 + offset, size().height - 9}, 1, color);
             return;
         }
-        tabs::paintTab(context, s, size(), active_, state);
+        if (active_ && s.tabsJoined && s.islandBevel.relief > 0 && owner_.tabArrival(index_)) {
+            // While the tab is in flight it paints its face, normally joined to the stack.
+            const Rect face{0, tabs::selectedTabTop, size().width, size().height - tabs::selectedTabTop};
+            paintRaised(context.painter, face, s.tabRadius, s.background, {0, 0, 0, 0}, s.islandBevel);
+        } else {
+            tabs::paintTab(context, s, size(), active_, state);
+        }
         label_->setColor(active_ || hovered() ? s.text : s.mutedText);
         if (closable_ && (hovered() || active_))
             tabs::paintClose(context, s, closeRect(), closeHovered_);
@@ -848,7 +859,7 @@ void DockTabs::add(DockPanel panel, std::size_t index) {
 
 DockPanel DockTabs::take(std::size_t index) {
     if (arrivalTarget_ == entries_[index].content || arrivalTarget_ == this)
-        arrivalTarget_ = nullptr;
+        finishArrival();
     if (previousPage_ == entries_[index].content)
         previousPage_ = nullptr;
     Entry entry = std::move(entries_[index]);
@@ -881,7 +892,7 @@ void DockTabs::setActive(std::size_t index) {
         return;
     const auto next = std::min(index, entries_.size() - 1);
     if (arrivalTarget_ && (arrivalTarget_ == this ? next != active_ : arrivalTarget_ != entries_[next].content))
-        arrivalTarget_ = nullptr;
+        finishArrival();
     if (next != active_ && paintedTab_) {
         const auto* ui = context();
         if (ui && ui->theme.reliefBricks && style().tabsJoined) {
@@ -932,85 +943,98 @@ void DockTabs::finishPageDrop() {
 }
 
 void DockTabs::land(std::optional<Rect> from, bool wholeStack, PreviousLayout previous) {
-    controlBounds_ = std::move(previous.controls);
-    if (previous.tab && active_ < bar_->children().size())
-        controlBounds_[bar_->children()[active_].get()] = *previous.tab;
-    if (!controlBounds_.empty() && root() && context()->docking) {
-        const Point origin = context()->docking->toScreen(*root(), {});
-        for (auto& item : controlBounds_) {
-            item.second.x -= origin.x;
-            item.second.y -= origin.y;
-        }
-    }
-    arriveWithCharts(wholeStack ? *this : *entries_[active_].content, false, from);
+    previous.tab = area()->inRoot(*this, previous.tab);
+    previous.window = area()->inRoot(*this, previous.window);
+    previous_ = std::move(previous);
+    arrive(wholeStack ? *this : *entries_[active_].content, false, from);
 }
 
 void DockTabs::rise() {
-    controlBounds_.clear();
-    arriveWithCharts(*this, true);
+    previous_ = {};
+    arrive(*this, true);
 }
 
-void DockTabs::arriveWithCharts(const Widget& target, bool fromBehind, std::optional<Rect> from) {
-    chartEntrance_ = false;
-    const UiContext* ui = context();
-    if (!ui || entries_.empty()) return;
-    auto duration = fromBehind ? ui->theme.dock.rising : ui->theme.dock.landing;
-    std::vector<Chart*> charts;
-    Widget& content = *entries_[active_].content;
-    if (duration.count() > 0 && content.visibleInTree() && ui->scheduler && ui->scheduler->animationsEnabled()) {
-        const auto collect = [&](auto& visit, Widget& widget) -> void {
-            if (auto* chart = dynamic_cast<Chart*>(&widget); chart && chart->entranceDuration() > Duration::zero()) {
-                charts.push_back(chart);
-                duration = std::max(duration, std::chrono::duration_cast<std::chrono::milliseconds>(chart->entranceDuration()));
-            }
-            for (const auto& child : widget.children())
-                if (child->visible()) visit(visit, *child);
-        };
-        collect(collect, content);
-    }
-    chartEntrance_ = !charts.empty();
-    arrive(target, duration, fromBehind, from);
-    if (landing_.running())
-        for (auto* chart : charts) chart->playEntrance(duration);
+void DockTabs::finishArrival() {
+    landing_.set(1);
+    arrivalTarget_ = nullptr;
+    motion_ = {};
+    previous_ = {};
 }
 
-void DockTabs::arrive(const Widget& target, std::chrono::milliseconds duration, bool fromBehind, std::optional<Rect> from) {
+float DockTabs::LandingTimeline::Layer::at(float progress) const {
+    return glw::motion::phase(progress, begin, end);
+}
+
+DockTabs::LandingTimeline DockTabs::LandingTimeline::compose(Duration duration, Duration chart) {
+    // The stack leads. The tab follows close enough for the page to overlap its landing.
+    const Duration stackEnd = duration * 2 / 3;
+    const Duration tabStart = stackEnd * 43 / 100;
+    const Duration contentStart = stackEnd * 55 / 100;
+    const Duration total = std::max(duration, contentStart + chart * 3 / 4);
+    const auto fraction = [total](Duration part) { return durationFraction(part, total); };
+    return {.stack = {0, fraction(stackEnd)},
+            .tab = {fraction(tabStart), fraction(duration * 7 / 10)},
+            .content = {fraction(contentStart), 1},
+            .opacity = {0, fraction(duration / 2)},
+            .total = total,
+            .contentDelay = contentStart};
+}
+
+void DockTabs::arrive(const Widget& target, bool fromBehind, std::optional<Rect> from) {
     const UiContext* ui = context();
-    if (!ui || !ui->scheduler || duration.count() <= 0)
+    if (!ui || !ui->scheduler || !ui->scheduler->animationsEnabled() || entries_.empty()) {
+        finishArrival();
         return;
-    static std::atomic<std::uint64_t> nextSequence{0};
-    arrivalSequence_ = nextSequence.fetch_add(1, std::memory_order_relaxed) + 1;
-    arrivalTarget_ = &target;
-    fromBehind_ = fromBehind;
-    from_ = from;
-    // which way it comes: one of them at random, where the style varies them
-    landingMotion_ = LandingMotion::Cascade;
-    risingMotion_ = RisingMotion::FromBehind;
-    if (ui->theme.dock.variedArrivals && ui->theme.dock.transition == DockTransition::Standard) {
-        if (fromBehind) {
-            constexpr RisingMotion motions[]{RisingMotion::FromBehind, RisingMotion::Pop, RisingMotion::Turn, RisingMotion::Bank,
-                                             RisingMotion::Fan, RisingMotion::LiftWave};
-            if (toolbarOnly()) {
-                constexpr RisingMotion controls[]{RisingMotion::Fan, RisingMotion::LiftWave};
-                risingMotion_ = controls[randomWay(static_cast<int>(std::size(controls)))];
-            } else {
-                risingMotion_ = motions[randomWay(static_cast<int>(std::size(motions)))];
-            }
-        } else if (ui->theme.style == ThemeStyle::Solid) {
-            constexpr LandingMotion motions[]{LandingMotion::Cascade, LandingMotion::Gather, LandingMotion::Rain,
-                                               LandingMotion::Rain, LandingMotion::FallingLeaves, LandingMotion::FallingLeaves};
-            landingMotion_ = motions[randomWay(static_cast<int>(std::size(motions)))];
-        } else {
-            constexpr LandingMotion motions[]{LandingMotion::Cascade, LandingMotion::Swing, LandingMotion::Gather,
-                                               LandingMotion::Glide, LandingMotion::Bank, LandingMotion::Rain, LandingMotion::Rain,
-                                               LandingMotion::FallingLeaves, LandingMotion::FallingLeaves};
-            // Rain and leaves travel from the previous bounds. Only the first five work without them.
-            const int count = from && !from->empty() ? static_cast<int>(std::size(motions)) : 5;
-            landingMotion_ = motions[randomWay(count)];
-        }
     }
+    const auto& style = ui->theme.dock;
+    const Duration base = fromBehind ? style.rising : style.landing;
+    if (base <= Duration::zero()) {
+        finishArrival();
+        return;
+    }
+
+    Widget& page = *entries_[active_].content;
+    std::vector<Chart*> charts;
+    Duration chartDuration{};
+    const auto collect = [&](auto& visit, Widget& widget) -> void {
+        if (!widget.visible()) return;
+        if (auto* chart = dynamic_cast<Chart*>(&widget)) {
+            const Duration replay = chart->entranceDuration();
+            if (replay > Duration::zero()) {
+                charts.push_back(chart);
+                chartDuration = std::max(chartDuration, replay);
+            }
+        }
+        for (const auto& child : widget.children()) visit(visit, *child);
+    };
+    if (page.visibleInTree()) collect(collect, page);
+
+    const bool localLanding = !fromBehind && ui->docking && !ui->docking->placesWindows();
+    const DockArea* owner = area();
+    motion_ = dockMotion(ui->theme, fromBehind, from, toolbarOnly(), localLanding,
+                         owner ? owner->group_->landing : std::nullopt, owner ? owner->group_->rising : std::nullopt);
+    motion_.localDrop = previous_.localDrop;
+    Duration duration = std::max(base, chartDuration);
+    Duration delay{};
+    if (!fromBehind) {
+        selectionMove_.set(1);
+        timeline_ = LandingTimeline::compose(base, chartDuration);
+        duration = timeline_.total;
+        delay = timeline_.contentDelay;
+        motion_.stages = Arrival::LandingStages{.page = &page, .sourceWindow = previous_.window};
+        if (previous_.window) motion_.controls = &previous_.controls;
+    } else if (!charts.empty()) {
+        motion_.carryCharts = true;
+    }
+
+    static std::atomic<std::uint64_t> nextSequence{0};
+    motion_.sequence = nextSequence.fetch_add(1, std::memory_order_relaxed) + 1;
+    arrivalTarget_ = &target;
     landing_.set(0);
-    landing_.animateTo(ui->scheduler, 1, Duration(duration), Easing::Linear);
+    landing_.animateTo(ui->scheduler, 1, duration, Easing::Linear);
+    invalidatePaint();
+    const auto direction = fromBehind ? Chart::EntranceDirection::Rising : Chart::EntranceDirection::Landing;
+    for (auto* chart : charts) chart->playEntrance(duration - delay, delay, direction);
 }
 
 std::optional<Arrival> DockTabs::arrival() const {
@@ -1022,7 +1046,8 @@ std::optional<Arrival> DockTabs::childArrival(const Widget& child) const {
 }
 
 bool DockTabs::paintsHiddenChild(const Widget& child) const {
-    return blendPages_ && previousCell_ && previousPage_ == &child && !entries_.empty() && entries_[active_].content != &child;
+    return blendPages_ && previousCell_ && previousPage_ == &child && !entries_.empty() && entries_[active_].content != &child &&
+           (!motion_.stages || landing_.value() < timeline_.content.begin);
 }
 
 std::optional<paint::Lifted> DockTabs::childLifted(const Widget& child) const {
@@ -1034,7 +1059,11 @@ std::optional<paint::Lifted> DockTabs::childLifted(const Widget& child) const {
     const DockArea* owner = area();
     if (!owner || !owner->reflow_.running())
         return std::nullopt;
-    const float t = owner->reflow_.value();
+    // Clear the old page before the new content starts. Its text should not
+    // show through a chart while the chart and its controls are settling.
+    const float t = outgoing && motion_.stages
+        ? ease(Easing::InOutCubic, glw::motion::phase(landing_.value(), 0, timeline_.content.begin))
+        : owner->reflow_.value();
     if (context()->theme.style != ThemeStyle::Solid)
         return paint::Lifted{.alpha = outgoing ? 1 - t : t};
 
@@ -1048,35 +1077,45 @@ std::optional<paint::Lifted> DockTabs::childLifted(const Widget& child) const {
 std::optional<Arrival> DockTabs::tabArrival(std::size_t index) const {
     if (index != active_ || index >= entries_.size() || index >= bar_->children().size())
         return std::nullopt;
-    auto motion = arrivalFor(*entries_[index].content);
-    if (!motion || !motion->controls)
+    auto motion = arrivalTarget_ == this ? arrivalFor(*this) : arrivalFor(*entries_[index].content);
+    if (!motion || !motion->stages || !motion->stages->tab)
         return std::nullopt;
-    const auto tab = controlBounds_.find(bar_->children()[index].get());
-    if (tab == controlBounds_.end())
-        return std::nullopt;
-    motion->from = tab->second;
+    if (!usesLocalLanding(motion->landing)) {
+        if (motion->landing != LandingMotion::Cascade)
+            motion->landing = LandingMotion::Glide;
+        motion->from = previous_.tab;
+        if (!motion->from) {
+            const Widget& tab = *bar_->children()[index];
+            const Size size = tab.size();
+            Rect local = tab.transformToRoot().map(Rect{0, 0, size.width, size.height});
+            local.y -= 12;
+            motion->from = local;
+        }
+    }
+    motion->controls = nullptr;
+    motion->individualControls = false;
+    motion->dockTab = true;
+    motion->progress = motion->stages->tabProgress;
+    motion->opacity *= ease(Easing::OutCubic, glw::motion::phase(motion->progress, 0, 0.20f));
+    motion->stages.reset();
     return motion;
 }
 
 std::optional<Arrival> DockTabs::arrivalFor(const Widget& target) const {
-    if (arrivalTarget_ != &target || landing_.value() >= 1)
+    if (arrivalTarget_ != &target || !landing_.running())
         return std::nullopt;
-    Arrival motion{landing_.value(), fromBehind_, from_, landingMotion_, risingMotion_};
-    motion.sequence = arrivalSequence_;
-    if (chartEntrance_) motion.chartBounds = &controlBounds_;
-    const UiContext* ui = context();
-    motion.transition = ui ? ui->theme.dock.transition : DockTransition::Standard;
-    const bool toolbar = toolbarOnly();
-    // Ordinary stacks keep the single cascading pass. Toolbar buttons and fields
-    // travel individually, including when their stack uses Cascade in Solid.
-    if (&target == this && !toolbar && !fromBehind_ && landingMotion_ == LandingMotion::Cascade)
-        return motion;
-    const bool solidRisingControls = ui && ui->theme.style == ThemeStyle::Solid && fromBehind_ &&
-                                    (risingMotion_ == RisingMotion::Fan || risingMotion_ == RisingMotion::LiftWave);
-    if (motion.transition == DockTransition::Standard && ui && ui->theme.dock.variedArrivals &&
-        (toolbar || ui->theme.style != ThemeStyle::Solid || solidRisingControls) &&
-        (toolbar || !fromBehind_ || risingMotion_ == RisingMotion::Fan || risingMotion_ == RisingMotion::LiftWave))
-        motion.controls = &controlBounds_;
+    Arrival motion = motion_;
+    motion.progress = landing_.value();
+    if (motion.stages) {
+        motion.stages->frameProgress = timeline_.stack.at(motion.progress);
+        motion.stages->tabProgress = timeline_.tab.at(motion.progress);
+        motion.stages->pageProgress = timeline_.content.at(motion.progress);
+        const float fade = timeline_.opacity.at(motion.progress);
+        motion.opacity = std::lerp(0.22f, 1.0f, fade * fade * (3 - 2 * fade));
+        if (bar_->visible() && active_ < bar_->children().size() &&
+            (motion.stages->tabProgress < 1 || motion.opacity < 1))
+            motion.stages->tab = bar_->children()[active_].get();
+    }
     return motion;
 }
 
@@ -1203,6 +1242,7 @@ void DockTabs::paint(PaintContext& context) {
         activeTab->width = std::lerp(selectionFrom_.width, activeTab->width, t);
     }
     paintedTab_ = activeTab;
+    if (tabArrival(active_)) activeTab.reset();
     const Point rowAt = mapFromRoot(bar_->mapToRoot({}));
     const Rect row{rowAt.x, rowAt.y, bar_->size().width, bar_->size().height};
     if (pageDrop_.running())
@@ -1361,6 +1401,14 @@ void DockSplit::onStyleChanged() {
 }
 
 // ---- the area ----
+
+void DockArea::setLandingMotion(std::optional<LandingMotion> motion) {
+    group_->landing = motion;
+}
+
+void DockArea::setRisingMotion(std::optional<RisingMotion> motion) {
+    group_->rising = motion;
+}
 
 DockArea::DockArea(DockScope scope) : group_(std::make_shared<DockGroup>()), scope_(scope) {
     group_->home = this;
@@ -1787,12 +1835,18 @@ void DockArea::toggleFloating(std::string_view id) {
 }
 
 void DockArea::move(const std::vector<std::string>& ids, const std::string& shown, Widget& target, DockSide side, float share) {
+    movePanels(ids, shown, target, side, share, std::nullopt);
+}
+
+void DockArea::movePanels(const std::vector<std::string>& ids, const std::string& shown, Widget& target, DockSide side, float share,
+                          std::optional<Point> localDrop) {
     if (ids.empty())
         return;
     DockTabs* source = tabsOf(shown);
     const bool docking = source && (source != &target || (side != DockSide::Center && source->count() > ids.size()));
     const auto was = docking ? screenRect(*source) : std::nullopt;
     auto previous = docking ? previousLayout(*source, *source->indexOf(shown)) : DockTabs::PreviousLayout{};
+    previous.localDrop = localDrop;
     const auto contentWas = docking ? screenRect(*source->panelContent(*source->indexOf(shown))) : std::nullopt;
     if (docking) {
         DockArea* from = source->area();
@@ -1921,45 +1975,64 @@ bool DockArea::reorderTo(Point point) {
 }
 
 DockTabs::PreviousLayout DockArea::previousLayout(const DockTabs& stack, std::size_t index) const {
-    DockTabs::PreviousLayout layout;
+    DockTabs::PreviousLayout previous;
     const auto* ui = stack.context();
-    if (!ui || !ui->theme.dock.variedArrivals || ui->theme.dock.landing.count() <= 0 ||
-        !ui->scheduler || !ui->scheduler->animationsEnabled() || !group_->host || !stack.root())
-        return layout;
-    const Point origin = group_->host->toScreen(*stack.root(), {});
-    const auto remember = [&](auto& self, const Widget& widget) -> void {
-        if (!widget.visible())
-            return;
-        const Size size = widget.size();
-        Rect bounds = widget.transformToRoot().map(Rect{0, 0, size.width, size.height});
-        bounds.x += origin.x;
-        bounds.y += origin.y;
-        layout.controls.emplace(&widget, bounds);
-        for (const auto& child : widget.children())
-            self(self, *child);
-    };
-    remember(remember, *stack.panelContent(index));
+    const DockingHost* h = group_->host;
+    const UiRoot* r = stack.root();
+    if (!h || !h->placesWindows() || !r || !ui || ui->theme.dock.landing.count() <= 0 ||
+        !ui->scheduler || !ui->scheduler->animationsEnabled())
+        return previous;
     if (index < stack.bar_->children().size())
-        layout.tab = screenRect(*stack.bar_->children()[index]);
-    return layout;
+        previous.tab = screenRect(*stack.bar_->children()[index]);
+
+    const Size window = r->size();
+    const Widget& page = *stack.panelContent(index);
+    if (!stack.area()->floating() || ui->theme.style != ThemeStyle::Solid ||
+        ui->theme.dock.transition != DockTransition::Standard || window.width <= 0 || window.height <= 0 ||
+        !page.visibleInTree())
+        return previous;
+    const Point first = h->toScreen(*r, {});
+    const Point last = h->toScreen(*r, {window.width, window.height});
+    previous.window = Rect{first.x, first.y, last.x - first.x, last.y - first.y};
+
+    const auto remember = [&](auto& visit, const Widget& widget) -> void {
+        if (!widget.visible()) return;
+        const Size size = widget.size();
+        const Rect box = widget.transformToRoot().map(Rect{0, 0, size.width, size.height});
+        if (box.empty()) return;
+        previous.controls.emplace(&widget, Rect{box.x / window.width, box.y / window.height,
+                                                 box.width / window.width, box.height / window.height});
+        if (isChart(widget) || isItemViewport(widget)) return;
+        for (const auto& child : widget.children()) visit(visit, *child);
+    };
+    remember(remember, page);
+    return previous;
 }
 
 std::optional<Rect> DockArea::screenRect(const Widget& widget) const {
     const DockingHost* h = group_->host;
     const UiRoot* r = widget.root();
-    if (!h || !r)
+    if (!h || !h->placesWindows() || !r)
         return std::nullopt;
-    const Point at = h->toScreen(*r, widget.mapToRoot({}));
-    return Rect{at.x, at.y, widget.size().width, widget.size().height};
+    const Size size = widget.size();
+    const Rect box = widget.transformToRoot().map(Rect{0, 0, size.width, size.height});
+    const Point first = h->toScreen(*r, {box.left(), box.top()});
+    const Point last = h->toScreen(*r, {box.right(), box.bottom()});
+    return Rect{first.x, first.y, last.x - first.x, last.y - first.y};
 }
 
 std::optional<Rect> DockArea::inRoot(const Widget& widget, std::optional<Rect> screen) const {
     const DockingHost* h = group_->host;
     const UiRoot* r = widget.root();
-    if (!screen || !h || !r)
+    if (!screen || screen->empty() || !h || !r)
         return std::nullopt;
     const Point origin = h->toScreen(*r, {});
-    return Rect{screen->x - origin.x, screen->y - origin.y, screen->width, screen->height};
+    constexpr float span = 256;
+    const Point extent = h->toScreen(*r, {span, span}) - origin;
+    if (extent.x <= 0 || extent.y <= 0) return std::nullopt;
+    const float sx = span / extent.x, sy = span / extent.y;
+    return Rect{(screen->x - origin.x) * sx, (screen->y - origin.y) * sy,
+                screen->width * sx, screen->height * sy};
 }
 
 DockArea* DockArea::floatPanel(const std::string& id, Point position, Size size, bool focus) {
@@ -2107,7 +2180,7 @@ void DockArea::beginReflow(std::chrono::milliseconds duration) {
         const auto settle = std::min(duration * 2 / 3, std::chrono::milliseconds(460));
         reflow_.animateTo(ui->scheduler, 1, settle, Easing::InOutCubic);
     } else {
-        reflow_.animateTo(ui->scheduler, 1, std::min(duration, std::chrono::milliseconds(200)), Easing::OutCubic);
+        reflow_.animateTo(ui->scheduler, 1, std::min(duration * 3 / 4, std::chrono::milliseconds(200)), Easing::OutCubic);
     }
 }
 
@@ -2115,9 +2188,8 @@ Rect DockArea::paneCell(Widget& pane, Rect cell) {
     if (!reflow_.running())
         return cell;
     auto* tabs = dynamic_cast<DockTabs*>(&pane);
-    // Lay out a travelling chart at its final size once. Its paint carrier moves
-    // it from the previous bounds while its axes and piece targets stay stable.
-    if (tabs && tabs->chartEntrance_ && tabs->landing_.running()) return cell;
+    // The landing frame and page are drawn from their final layout. Other panes reflow.
+    if (tabs && tabs->arrivalTarget_ && tabs->motion_.stages) return cell;
     if (!tabs && &pane != center_)
         return cell;
     const auto& before = tabs ? tabs->previousCell_ : previousCenterCell_;
@@ -2629,8 +2701,9 @@ void DockArea::systemDragEnded(const UiRoot* over, Point at) {
         h->captureMouse(false);
     std::function<void()> apply;
     if (done.target) {
-        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share] {
-            move(ids, shown, *target, side, share);
+        const auto localDrop = over && over == done.target->root() ? std::optional<Point>{at} : std::nullopt;
+        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share, localDrop] {
+            movePanels(ids, shown, *target, side, share, localDrop);
         };
     } else if (!over && !(floating_ && panelCount() == done.ids.size())) {
         // let go out of the application's windows: a window of its own, where the system puts it (the panels of a
@@ -2667,8 +2740,11 @@ void DockArea::endDrag(Point point, bool drop) {
         return;
     std::function<void()> apply;
     if (done.target) {
-        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share] {
-            move(ids, shown, *target, side, share);
+        std::optional<Point> localDrop;
+        if (h && !h->placesWindows() && r && r == done.target->root())
+            localDrop = point;
+        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share, localDrop] {
+            movePanels(ids, shown, *target, side, share, localDrop);
         };
     } else if (h && done.window && done.window != r) {
         apply = [h, window = done.window] { h->raiseWindow(*window); };    // torn off: it has the focus now

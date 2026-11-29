@@ -87,6 +87,12 @@ Point Painter::project(Float3 p) const {
     return {e.x + (p.x - e.x) * s, e.y + (p.y - e.y) * s};
 }
 
+Float3 Painter::unproject(Point point, float z) const {
+    const Float3& eye = camera_.eye;
+    const float scale = std::max(eye.z - z, eye.z * 1e-3f) / eye.z;
+    return {eye.x + (point.x - eye.x) * scale, eye.y + (point.y - eye.y) * scale, z};
+}
+
 SceneVertex Painter::sceneVertex(const Brick& brick, float kind) const {
     const Transform& t = transform();
     const Point c = t.map(Point{brick.center.x, brick.center.y});
@@ -321,8 +327,8 @@ void Painter::arriveFrom(const Mark& mark, float t, const Rect& area, const Rect
     const Float3& eye = camera_.eye;
     // where a point `z` high must be to show at `seen` from the camera: each starts exactly where it was showing
     const auto under = [&](Point seen, float z) {
-        const float k = (eye.z - z) / eye.z;
-        return Point{eye.x + (seen.x - eye.x) * k, eye.y + (seen.y - eye.y) * k};
+        const Float3 point = unproject(seen, z);
+        return Point{point.x, point.y};
     };
     const auto along = [](Point a, Point b, float e) { return Point{a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e}; };
     constexpr float pi = 3.14159265f;
@@ -556,6 +562,14 @@ void Painter::arrive(const Mark& mark, float t, const Rect& area, bool fromBehin
     }
 }
 
+void Painter::fade(const Mark& mark, float opacity) {
+    if (opacity >= 1) return;
+    for (std::size_t i = mark.vertices; i < list_.vertices.size(); ++i)
+        scaleAlpha(list_.vertices[i].color, opacity);
+    for (std::size_t i = mark.sceneVertices; i < list_.sceneVertices.size(); ++i)
+        scaleAlpha(list_.sceneVertices[i].color, opacity);
+}
+
 void Painter::place(const Mark& mark, Point pivot, const Lifted& lifted) {
     const Float3 at{pivot.x, pivot.y, 0};
     const Float3 up{lifted.shift.x, lifted.shift.y, lifted.lift};
@@ -612,15 +626,19 @@ void Painter::placeClips(const Mark& mark, Point pivot, const Lifted& lifted) {
     const Float3 up{lifted.shift.x, lifted.shift.y, lifted.lift};
     const auto moved = [&](Point p) { return project(at + up + lifted.turn.rotate((Float3{p.x, p.y, 0} - at) * lifted.scale)); };
     for (std::size_t c = mark.commands; c < list_.commands.size(); ++c) {
-        // (turned, a clip is a quadrilateral: halfway between the rectangle around it and the one within it, cutting what
-        // was cut nearly where it was, and what shows nearly none of it)
+        // A turned clip projects to a quadrilateral. Keep all of it for a viewport.
+        // For individual pieces, trim toward the inner edges to limit spill.
         const Rect& r = list_.commands[c].clip;
         const Point a = moved({r.left(), r.top()}), b = moved({r.right(), r.top()});
         const Point d = moved({r.right(), r.bottom()}), e = moved({r.left(), r.bottom()});
-        const float left = (std::max(std::min(a.x, b.x), std::min(e.x, d.x)) + std::min({a.x, b.x, d.x, e.x})) / 2;
-        const float right = (std::min(std::max(a.x, b.x), std::max(e.x, d.x)) + std::max({a.x, b.x, d.x, e.x})) / 2;
-        const float top = (std::max(std::min(a.y, e.y), std::min(b.y, d.y)) + std::min({a.y, b.y, d.y, e.y})) / 2;
-        const float bottom = (std::min(std::max(a.y, e.y), std::max(b.y, d.y)) + std::max({a.y, b.y, d.y, e.y})) / 2;
+        float left = std::min({a.x, b.x, d.x, e.x}), right = std::max({a.x, b.x, d.x, e.x});
+        float top = std::min({a.y, b.y, d.y, e.y}), bottom = std::max({a.y, b.y, d.y, e.y});
+        if (!mark.coverProjectedClip) {
+            left = (left + std::max(std::min(a.x, b.x), std::min(e.x, d.x))) / 2;
+            right = (right + std::min(std::max(a.x, b.x), std::max(e.x, d.x))) / 2;
+            top = (top + std::max(std::min(a.y, e.y), std::min(b.y, d.y))) / 2;
+            bottom = (bottom + std::min(std::max(a.y, e.y), std::max(b.y, d.y))) / 2;
+        }
         list_.commands[c].clip = Rect{left, top, std::max(0.0f, right - left), std::max(0.0f, bottom - top)}.intersected(clips_.front());
     }
 }
@@ -751,7 +769,8 @@ void Painter::gatherIn(const Mark& mark, float t, const Rect& area, const Rect& 
     unclip(mark);
 }
 
-void Painter::bankIn(const Mark& mark, float progress, const Rect& area, Point direction, std::optional<Rect> from) {
+void Painter::bankIn(const Mark& mark, float progress, const Rect& area, Point direction, std::optional<Rect> from,
+                     std::optional<float> startLift) {
     if (area.empty() || progress >= 1)
         return;
     const float u = std::clamp(progress, 0.0f, 1.0f);
@@ -768,7 +787,8 @@ void Painter::bankIn(const Mark& mark, float progress, const Rect& area, Point d
     const float pitch = 0.37f * remaining - 0.08f * arc;
     const Quaternion turn = Quaternion::axisAngle({-direction.y, direction.x, 0}, pitch) *
                             Quaternion::axisAngle({direction.x, direction.y, 0}, 0.13f * arc);
-    const Lifted pose{.lift = depth * (arc - 0.55f * remaining), .turn = turn, .shift = shift,
+    const float lift = startLift ? *startLift * remaining : depth * (arc - 0.55f * remaining);
+    const Lifted pose{.lift = lift, .turn = turn, .shift = shift,
                       .alpha = smooth01(u / 0.17f), .scale = scale};
     placeClips(mark, center, pose);
     place(mark, center, pose);

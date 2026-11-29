@@ -59,6 +59,7 @@ add_library(GLWidgets ${GLW_LIB_TYPE}
     Source/Widgets/ComboBox.cpp
     Source/Widgets/Dialog.cpp
     Source/Widgets/Docking.cpp
+    Source/Widgets/DockMotion.cpp
     Source/Widgets/Highlighter.cpp
     Source/Widgets/Icon.cpp
     Source/Widgets/ImageStore.cpp

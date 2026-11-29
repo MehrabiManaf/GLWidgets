@@ -168,14 +168,16 @@ private:
     // (DockStyle::rising).
     // `from`: where it was (its root's dips), to come from there.
     struct PreviousLayout {
-        ArrivalBounds controls;
         std::optional<Rect> tab;
+        std::optional<Rect> window;
+        ArrivalBounds controls;
+        std::optional<Point> localDrop;
     };
     void land(std::optional<Rect> from, bool wholeStack, PreviousLayout previous);
     void rise();
     std::optional<Arrival> arrivalFor(const Widget& target) const;
-    void arrive(const Widget& target, std::chrono::milliseconds duration, bool fromBehind, std::optional<Rect> from = std::nullopt);
-    void arriveWithCharts(const Widget& target, bool fromBehind, std::optional<Rect> from = std::nullopt);
+    void arrive(const Widget& target, bool fromBehind, std::optional<Rect> from = std::nullopt);
+    void finishArrival();
     struct Entry {
         std::string id;
         LocalizedText title;
@@ -215,19 +217,25 @@ private:
     void finishPageDrop();
     Animation pageDrop_{[this] { placePageDrop(); }};
     bool resizing_ = false;
-    ArrivalBounds controlBounds_;
+    PreviousLayout previous_;
     Animation landing_{[this] {
-        if (landing_.value() >= 1)
-            controlBounds_.clear();
+        if (!landing_.running()) finishArrival();
         invalidatePaint();
     }};
-    bool chartEntrance_ = false;
-    std::uint64_t arrivalSequence_ = 0;
     const Widget* arrivalTarget_ = nullptr;
-    bool fromBehind_ = false;
-    std::optional<Rect> from_;
-    LandingMotion landingMotion_ = LandingMotion::Cascade;
-    RisingMotion risingMotion_ = RisingMotion::FromBehind;
+    Arrival motion_;
+    struct LandingTimeline {
+        struct Layer {
+            float begin = 0;
+            float end = 1;
+            float at(float progress) const;
+        };
+        Layer stack, tab, content, opacity;
+        Duration total{};
+        Duration contentDelay{};
+        static LandingTimeline compose(Duration duration, Duration chart);
+    };
+    LandingTimeline timeline_;
 };
 
 // Nodes side by side (horizontal) or one above the other, with handles between them.
@@ -301,6 +309,9 @@ public:
     void setOnPanelClosed(std::function<void(DockPanel)> handler) { onPanelClosed_ = std::move(handler); }
     // A stack of the area (or of its floating windows) shows another panel: its id (the document the user went to).
     void setOnPanelShown(std::function<void(DockTabs&, const std::string&)> handler) { onPanelShown_ = std::move(handler); }
+    // The choices are shared by the dock area and its floating windows. Empty follows the theme's random or default policy.
+    void setLandingMotion(std::optional<LandingMotion> motion);
+    void setRisingMotion(std::optional<RisingMotion> motion);
     // A tab's menu (the right button on it) is about to show, for the panel of `id` (of the area or of its floating
     // windows): `handler` may change its items - their icons, items of its own - before it does.
     void setOnTabMenu(std::function<void(const std::string& id, std::vector<MenuItem>& items)> handler) {
@@ -467,6 +478,8 @@ private:
     // the mouse is out of the bar.
     bool reorderTo(Point point);
     // Where `widget` is on the screen (none without a host or a window); a rect of the screen in `widget`'s root's dips.
+    void movePanels(const std::vector<std::string>& ids, const std::string& shown, Widget& target, DockSide side, float share,
+                    std::optional<Point> localDrop);
     DockTabs::PreviousLayout previousLayout(const DockTabs& stack, std::size_t index) const;
     std::optional<Rect> screenRect(const Widget& widget) const;
     std::optional<Rect> inRoot(const Widget& widget, std::optional<Rect> screen) const;

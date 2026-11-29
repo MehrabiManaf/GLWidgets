@@ -898,3 +898,59 @@ TEST(arrivingPanelsPaintAboveTheSceneInOperationOrder) {
     CHECK((painted == std::vector<int>{2, 0, 1}));
     CHECK(list.foregroundStart == std::numeric_limits<std::size_t>::max());
 }
+
+TEST(peelingTurnsAnEdgeBeforeItReachesItsHighestPoint) {
+    struct Probe final : Widget {
+        float progress = 0;
+        std::optional<Arrival> arrival() const override {
+            return Arrival{.progress = progress, .landing = LandingMotion::Peel, .sequence = 14};
+        }
+        void paint(PaintContext& context) override {
+            context.painter.drawBrick({.center = {size().width / 2, size().height / 2, 0}, .halfSize = {30, 20, 2}, .shadow = 0});
+        }
+    };
+
+    UiRoot root(tests::testContext());
+    root.setSize({400, 300});
+    auto made = std::make_unique<Probe>();
+    Probe& probe = *made;
+    root.setContent(std::move(made));
+    const auto sample = [&](float fraction) {
+        probe.progress = fraction;
+        DrawList list;
+        root.paint(list);
+        CHECK(!list.sceneVertices.empty());
+        return list.sceneVertices.empty() ? SceneVertex{} : list.sceneVertices.front();
+    };
+    const auto edge = sample(0.21f);
+    const auto highest = sample(0.37f);
+    const auto resting = sample(1);
+    const auto tilt = [](const auto& v) { return std::hypot(v.rotation[0], v.rotation[1]); };
+    CHECK(edge.center[2] > 0 && highest.center[2] > edge.center[2] && resting.center[2] == 0);
+    CHECK(tilt(edge) > tilt(highest) && tilt(resting) == 0);
+}
+
+TEST(aFloatingViewportsClipKeepsItsNearEdgeWhenTurned) {
+    DrawList list;
+    Painter painter(list, {0, 0, 640, 440}, 1);
+    const Rect clip{160, 90, 280, 260};
+    const Point pivot = clip.center();
+    painter.pushClip(clip);
+    auto mark = painter.mark();
+    mark.coverProjectedClip = true;
+    painter.fillRect(clip, {1, 1, 1, 1});
+    painter.popClip();
+    const Lifted pose{.lift = -34, .turn = Quaternion::tilt(0.12f, 0.7f), .scale = 0.9f};
+    painter.placeClipped(mark, pivot, pose);
+    const auto command = std::find_if(list.commands.begin(), list.commands.end(), [](const auto& c) { return c.indexCount > 0; });
+    CHECK(command != list.commands.end());
+    if (command == list.commands.end()) return;
+    const Point corners[]{{clip.left(), clip.top()}, {clip.right(), clip.top()},
+                          {clip.right(), clip.bottom()}, {clip.left(), clip.bottom()}};
+    for (const Point corner : corners) {
+        const auto local = pose.turn.rotate(Float3{corner.x - pivot.x, corner.y - pivot.y, 0} * pose.scale);
+        const Point projected = painter.project({pivot.x + local.x, pivot.y + local.y, pose.lift + local.z});
+        CHECK(projected.x >= command->clip.left() - 0.001f && projected.x <= command->clip.right() + 0.001f);
+        CHECK(projected.y >= command->clip.top() - 0.001f && projected.y <= command->clip.bottom() + 0.001f);
+    }
+}

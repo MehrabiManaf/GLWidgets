@@ -115,8 +115,9 @@ public:
     void playEntrance();
     // Duration of an explicit replay (Again), for a dock transition to share its clock.
     Duration entranceDuration() const;
-    // Start immediately and finish with the transition carrying this chart.
-    void playEntrance(Duration duration);
+    // Limit spatial effects to the direction of the transition carrying this chart.
+    enum class EntranceDirection { Any, Landing, Rising };
+    void playEntrance(Duration duration, Duration delay = Duration::zero(), EntranceDirection direction = EntranceDirection::Any);
 
 protected:
     Chart();
@@ -251,7 +252,9 @@ protected:
     // ---- its pieces coming in ----
     // Called by paint when data is ready. Automatic entry runs once; an explicit replay can use a
     // longer, varied motion. Hiding or moving the chart ends an entrance already in progress.
-    bool beginEntrance(std::optional<Duration> synchronizedDuration = {}); // true on the first frame of each entrance
+    // True on the first frame of each entrance.
+    bool beginEntrance(std::optional<Duration> synchronizedDuration = {}, Duration delay = Duration::zero(),
+                       EntranceDirection direction = EntranceDirection::Any);
     bool entering() const { return entering_; }
     // How far all of it has come (0 to 1; 1 when it is not coming in), and which motion was picked for this entrance.
     float entranceProgress() const;
@@ -325,6 +328,7 @@ private:
     bool entering_ = false;
     EntranceMotion entranceMotion_ = EntranceMotion::Random;
     int entranceWay_ = 0;
+    EntranceDirection entranceDirection_ = EntranceDirection::Any;
     std::uint32_t entranceSequence_ = 0;
     Animation entrance_{[this] {
         if (entrance_.value() >= 1)

@@ -130,11 +130,14 @@ public:
     // What was drawn since a Mark (taken before it) can be moved in space afterwards.
     struct Mark {
         std::size_t vertices = 0, sceneVertices = 0, commands = 0;
+        bool coverProjectedClip = false;   // retain every corner of a transformed viewport
     };
     Mark mark();
     // ... without a command of its own: for place only (not placeClips, unclip), so that many small pieces each moved
     // (a chart's bars, its tiles) are drawn in as few commands as they would be still.
     Mark markHere() const;
+    // Multiply the opacity of the drawing recorded since mark.
+    void fade(const Mark& mark, float opacity);
     // What was drawn since `mark` falling in from in front of the target, `t` of the way (0 to 1): each brick (and what
     // is printed on it) from near the camera, turning about an axis of its own, a little aside, down to where it is, one
     // after another from the top of `area` down; its shadow coming as it does; the 2D of it (text, lines) showing at the
@@ -160,7 +163,9 @@ public:
     // in its place, growing out of a smaller one a little behind the target, a little past its size and back, the light
     // catching it on the way;
     // Tip onto the target along a shallow arc, travelling from the old bounds when docking.
-    void bankIn(const Mark& mark, float progress, const Rect& area, Point direction, std::optional<Rect> from = std::nullopt);
+    // With a starting lift, the tilt travels from that depth to the target plane.
+    void bankIn(const Mark& mark, float progress, const Rect& area, Point direction,
+                std::optional<Rect> from = std::nullopt, std::optional<float> startLift = std::nullopt);
     void popIn(const Mark& mark, float t, const Rect& area);
     // ... turned to face the one looking from nearly edge on, about its upright middle, as a card turns.
     void turnIn(const Mark& mark, float t, const Rect& area);
@@ -180,6 +185,8 @@ public:
     const Camera& camera() const { return camera_; }
     // Where a point in space shows on the target, seen from the camera (the target's dips).
     Point project(Float3 point) const;
+    // Where the ray through a target point meets the plane parallel to the target at z.
+    Float3 unproject(Point point, float z) const;
 
     // ---- state ----
 

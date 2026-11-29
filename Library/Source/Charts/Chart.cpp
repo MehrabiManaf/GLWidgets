@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Charts/Chart.hpp>
 
+#include "Widgets/MotionTiming.hpp"
+
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Text/TextLayout.hpp>
@@ -355,12 +357,37 @@ Duration Chart::entranceDuration() const {
     return std::max(duration, normal * 4);
 }
 
-void Chart::playEntrance(Duration duration) {
+void Chart::playEntrance(Duration duration, Duration delay, EntranceDirection direction) {
     playEntrance();
-    beginEntrance(duration);
+    beginEntrance(duration, delay, direction);
 }
 
-bool Chart::beginEntrance(std::optional<Duration> synchronizedDuration) {
+static Chart::EntranceMotion chooseEntrance(Chart::EntranceMotion requested, Chart::EntranceDirection direction) {
+    using Motion = Chart::EntranceMotion;
+    using Direction = Chart::EntranceDirection;
+    struct Choice {
+        Motion motion;
+        Direction only = Direction::Any;
+    };
+    // Shared shapes get their depth from the transition. Rain and leaves have double weight.
+    constexpr Choice choices[]{
+        {Motion::Drop, Direction::Landing}, {Motion::Swing}, {Motion::Rise, Direction::Rising},
+        {Motion::Flip}, {Motion::Spiral}, {Motion::Wave}, {Motion::Tumble, Direction::Landing},
+        {Motion::Settle, Direction::Landing}, {Motion::Bank},
+        {Motion::Rain, Direction::Landing}, {Motion::Rain, Direction::Landing},
+        {Motion::FallingLeaves, Direction::Landing}, {Motion::FallingLeaves, Direction::Landing}
+    };
+    Motion eligible[std::size(choices)];
+    int count = 0;
+    for (const auto [motion, only] : choices) {
+        if (direction != Direction::Any && only != Direction::Any && only != direction) continue;
+        if (motion == requested) return motion;
+        eligible[count++] = motion;
+    }
+    return eligible[randomWay(count)];
+}
+
+bool Chart::beginEntrance(std::optional<Duration> synchronizedDuration, Duration delay, EntranceDirection direction) {
     if (entered_)
         return false;
     entered_ = true;
@@ -373,21 +400,19 @@ bool Chart::beginEntrance(std::optional<Duration> synchronizedDuration) {
     const std::chrono::milliseconds own = style().entrance;
     const bool solid = solidPieces();
     ++entranceSequence_;
+    entranceDirection_ = direction;
     entranceWay_ = solid ? 7 : 0;
-    if (entranceMotion_ != EntranceMotion::Random) {
+    if (replay && (solid || entranceMotion_ != EntranceMotion::Random)) {
+        entranceWay_ = static_cast<int>(chooseEntrance(entranceMotion_, direction));
+    } else if (entranceMotion_ != EntranceMotion::Random) {
         entranceWay_ = static_cast<int>(entranceMotion_);
-    } else if (replay && solid) {
-        using Motion = EntranceMotion;
-        constexpr Motion ways[]{Motion::Drop, Motion::Swing, Motion::Rise, Motion::Flip, Motion::Spiral, Motion::Wave, Motion::Tumble,
-                                Motion::Settle, Motion::Bank, Motion::Rain, Motion::Rain, Motion::FallingLeaves, Motion::FallingLeaves};
-        entranceWay_ = static_cast<int>(ways[randomWay(static_cast<int>(std::size(ways)))]);
     } else if (replay && ui && ui->theme.motion.varied) {
         entranceWay_ = randomWay(3);
     }
     const Duration duration = replay ? entranceDuration() :
         own.count() > 0 ? Duration(own) : std::min(normal * 2, Duration(std::chrono::milliseconds(450)));
     entrance_.set(0);
-    entrance_.animateTo(scheduler(), 1, synchronizedDuration.value_or(duration), Easing::Linear);
+    entrance_.animateTo(scheduler(), 1, synchronizedDuration.value_or(duration), Easing::Linear, delay);
     entering_ = entrance_.running();
     return entering_;
 }
@@ -408,15 +433,7 @@ Chart::PieceArrival Chart::pieceArrival(float order, std::size_t key) const {
     if (!entering_ || !spatialEntrance())
         return {arrived(order), 0.5f};
 
-    // Hash the piece once per evaluation, without sampling the RNG or depending on paint order.
-    std::uint32_t bits = static_cast<std::uint32_t>(key) + 0x9e3779b9u * entranceSequence_;
-    bits ^= bits >> 16;
-    bits *= 0x7feb352du;
-    bits ^= bits >> 15;
-    bits *= 0x846ca68bu;
-    bits ^= bits >> 16;
-    const float phase = static_cast<float>(bits & 0xffffu) / 65535.0f;
-    const float variation = static_cast<float>(bits >> 16) / 65535.0f;
+    const auto [phase, variation] = glw::motion::vary(static_cast<std::uint32_t>(key), entranceSequence_);
     // Rain and leaves scatter freely. Wave keeps its travelling front; other motions
     // loosely follow chart order while adjacent pieces can overtake one another.
     float start = phase;
@@ -425,7 +442,7 @@ Chart::PieceArrival Chart::pieceArrival(float order, std::size_t key) const {
         start = std::lerp(std::clamp(order, 0.0f, 1.0f), phase, scatter);
     }
     const float stagger = motion == EntranceMotion::Rain ? 0.64f : 0.48f;
-    return {std::clamp((entrance_.value() - stagger * start) / (1 - stagger), 0.0f, 1.0f), variation};
+    return {glw::motion::phase(entrance_.value(), stagger * start, 1 - stagger + stagger * start), variation};
 }
 
 bool Chart::solidPieces() const {
@@ -471,6 +488,16 @@ void Chart::placeArriving(paint::Painter& p, const paint::Painter::Mark& mark, P
         return Point{v.x * c - v.y * s, v.x * s + v.y * c};
     };
     if (spatialEntrance()) {
+        // The same turn or orbit can approach the plot from either side.
+        // A standalone entrance keeps the shape's own depth curve.
+        const auto directedLift = [this](float magnitude) -> std::optional<float> {
+            switch (entranceDirection_) {
+            case EntranceDirection::Landing: return magnitude;
+            case EntranceDirection::Rising: return -magnitude;
+            case EntranceDirection::Any: return std::nullopt;
+            }
+            return std::nullopt;
+        };
         switch (static_cast<EntranceMotion>(entranceWay_)) {
         case EntranceMotion::Rain: {
             // Slanting rain: descend along a diagonal, then rebound slightly on contact.
@@ -497,7 +524,8 @@ void Chart::placeArriving(paint::Painter& p, const paint::Painter::Mark& mark, P
             break;
         }
         case EntranceMotion::Bank:
-            p.bankIn(mark, u, p.transform().map(rect), turned(way, (variation - 0.5f) * 0.8f));
+            p.bankIn(mark, u, p.transform().map(rect), turned(way, (variation - 0.5f) * 0.8f), std::nullopt,
+                     directedLift(std::min(32.0f, 10.0f + 0.15f * size) * reach));
             return;
         case EntranceMotion::Settle: {
             // Settle onto the plot from just above it with the leading edge slightly raised.
@@ -509,33 +537,38 @@ void Chart::placeArriving(paint::Painter& p, const paint::Painter::Mark& mark, P
             break;
         }
         case EntranceMotion::Flip: {
-            // turning in from edge on about its upright middle, up off the plot over an arc and down again (a little past
-            // facing, and back), the light sweeping across it as it turns
+            // Turn in from edge on, slightly past facing. The light sweeps across the piece as it turns.
             const float facing = outBack(u, 1.4f);
-            lifted = {.lift = std::min(36.0f + 0.25f * size, 90.0f) * std::sin(pi * e),
-                      .turn = paint::Quaternion::axisAngle({0, 1, 0}, start * 1.45f * reach * (1 - facing)) * paint::towardLight(0.25f * std::sin(pi * e)),
+            const float arc = std::sin(pi * e);
+            const float height = std::min(36.0f + 0.25f * size, 90.0f);
+            lifted = {.lift = directedLift(height * (1 - e)).value_or(height * arc),
+                      .turn = paint::Quaternion::axisAngle({0, 1, 0}, start * 1.45f * reach * (1 - facing)) * paint::towardLight(0.25f * arc),
                       .alpha = smooth(u / 0.2f)};
             break;
         }
         case EntranceMotion::Spiral: {
-            // spiralling in from far behind, round the middle of the chart: a part of a turn still to go round it, smaller
-            // and further the more is left; tipped as it comes round, flat as it lands
+            // Orbit towards the final position. The front approach stays shallower so it does not
+            // overwhelm the motion carrying the whole chart into the dock.
             const float left = (1 - e) * (1 - e);
             const float round = 1.7f * reach * left;
             const Point from = rect.center() - middle;
             const Point at = middle + turned(from, -round) * (1 + (variation - 0.5f) * 0.6f * left);
-            lifted = {.lift = -std::min(160.0f + 0.6f * size, 380.0f) * reach * left,
+            const bool landing = entranceDirection_ == EntranceDirection::Landing;
+            const float distance = landing ? std::min(46.0f + 0.28f * size, 94.0f) : std::min(160.0f + 0.6f * size, 380.0f);
+            lifted = {.lift = (landing ? distance : -distance) * reach * left,
                       .turn = paint::Quaternion::axisAngle({0, 0, 1}, -round) * paint::Quaternion::axisAngle({from.y, -from.x, 0}, 0.6f * left) *
                               paint::towardLight(0.3f * std::sin(pi * e)),
                       .shift = at - rect.center(),
                       .alpha = smooth(u / 0.3f),
-                      .scale = 0.55f + 0.45f * outBack(u, 1.2f)};
+                      .scale = landing ? 1 + 0.08f * left : 0.55f + 0.45f * outBack(u, 1.2f)};
             break;
         }
         case EntranceMotion::Wave: {
-            // a wave across the plot: from under it, up through it toward the one looking and back down onto it, rocking
-            // with the wave as it passes (its front edge up first)
-            const float z = -90 * (1 - u) * (1 - u) + 28 * std::sin(pi * u) * (1 - 0.4f * u);
+            // Keep the travelling wave and rocking edge in either direction.
+            const float remaining = (1 - u) * (1 - u);
+            const float wave = std::sin(pi * u);
+            const float depth = (64 + 22 * wave) * remaining;
+            const float z = directedLift(depth).value_or(-90 * remaining + 28 * wave * (1 - 0.4f * u));
             const float rock = 0.5f * std::cos(pi * u) * (1 - u);
             lifted = {.lift = z * reach, .turn = paint::Quaternion::axisAngle({0, 1, 0}, -start * rock) * paint::towardLight(0.2f * std::sin(pi * u)),
                       .alpha = smooth(u / 0.3f)};
@@ -562,9 +595,12 @@ void Chart::placeArriving(paint::Painter& p, const paint::Painter::Mark& mark, P
             break;
         }
         case EntranceMotion::Swing: {
-            // standing on its base toward the one looking, swinging down onto the plot (a little past, and back)
-            const float angle = 1.35f * reach * (1 - outBack(u, 1.3f));
-            lifted = {.turn = paint::Quaternion::axisAngle({-way.y, way.x, 0}, -angle), .alpha = std::min(1.0f, u * 5)};
+            // Swing about the hinge from the same side as the depth approach.
+            const float side = entranceDirection_ == EntranceDirection::Rising ? 1.0f : -1.0f;
+            const float angle = side * 1.35f * reach * (1 - outBack(u, 1.3f));
+            lifted = {.lift = directedLift(std::min(12.0f + 0.25f * size, 50.0f) * (1 - e)).value_or(0),
+                      .turn = paint::Quaternion::axisAngle({-way.y, way.x, 0}, angle),
+                      .alpha = std::min(1.0f, u * 5)};
             pivot = hinge;
             break;
         }

@@ -143,7 +143,7 @@ Animation::~Animation() {
     stopRunning();
 }
 
-void Animation::animateTo(Scheduler* scheduler, float target, Duration duration, Easing easing) {
+void Animation::animateTo(Scheduler* scheduler, float target, Duration duration, Easing easing, Duration delay) {
     if (target == to_ && (running() || value_ == target))
         return;
     if (!scheduler || !scheduler->animationsEnabled() || duration <= Duration::zero()) {
@@ -152,7 +152,7 @@ void Animation::animateTo(Scheduler* scheduler, float target, Duration duration,
     }
     from_ = value_;
     to_ = target;
-    start_ = scheduler->now();
+    start_ = scheduler->now() + std::max(delay, Duration::zero());
     duration_ = duration;
     easing_ = easing;
     if (scheduler_ != scheduler) {
@@ -168,6 +168,7 @@ void Animation::set(float value) {
 }
 
 void Animation::step(TimePoint now) {
+    if (now < start_) return;
     const float t = std::chrono::duration<float>(now - start_) / std::chrono::duration<float>(duration_);
     if (t >= 1) {
         value_ = to_;

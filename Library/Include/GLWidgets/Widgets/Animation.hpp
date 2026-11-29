@@ -129,7 +129,9 @@ public:
     bool running() const { return scheduler_ != nullptr; }
 
     // From its value now to `target` over `duration`; at once without a scheduler, with animations off or no duration.
-    void animateTo(Scheduler* scheduler, float target, Duration duration, Easing easing = Easing::OutCubic);
+    // A delayed animation stays at its starting value until the delay has passed.
+    void animateTo(Scheduler* scheduler, float target, Duration duration, Easing easing = Easing::OutCubic,
+                   Duration delay = Duration::zero());
     // At once, stopping it.
     void set(float value);
 

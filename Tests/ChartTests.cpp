@@ -1700,3 +1700,55 @@ TEST(chartReplayAndSynchronizedEntranceShareTheirNaturalDuration) {
     CHECK(view.chart->entranceDuration() == Duration::zero());
     tests::testScheduler().setAnimationsEnabled(false);
 }
+
+
+TEST(sharedChartMotionsFollowDockAndFloatDepthWithoutChangingReplay) {
+    struct Probe : Gauge {
+        using Chart::beginEntrance;
+        using Chart::entranceWay;
+        paint::SceneVertex piece(float progress) const {
+            paint::DrawList list;
+            paint::Painter painter(list, {0, 0, 600, 400}, 1);
+            const Rect box{200, 120, 48, 28};
+            const Point center = box.center();
+            const auto mark = painter.mark();
+            painter.drawBrick({.center = {center.x, center.y, 0}, .halfSize = {24, 14, 1}, .shadow = 0});
+            placeArriving(painter, mark, progress, box);
+            return list.sceneVertices.front();
+        }
+    };
+    using M = Chart::EntranceMotion;
+    using D = Chart::EntranceDirection;
+    tests::testScheduler().setAnimationsEnabled(true);
+    UiContext context = tests::testContext();
+    context.theme = Theme::dark(ThemeStyle::Solid);
+    UiRoot root(context);
+    auto made = std::make_unique<Probe>();
+    Probe& chart = *made;
+    root.setSize({600, 400});
+    root.setContent(std::move(made));
+    root.layout();
+    const auto duration = chart.entranceDuration();
+    for (auto motion : {M::Flip, M::Spiral, M::Wave, M::Bank, M::Swing}) {
+        chart.setEntranceMotion(motion);
+        chart.playEntrance();
+        CHECK(chart.beginEntrance());
+        const auto standalone = chart.piece(0.15f);
+        for (auto direction : {D::Landing, D::Rising}) {
+            chart.playEntrance(duration, Duration::zero(), direction);
+            CHECK(chart.entranceWay() == static_cast<int>(motion));
+            const auto early = chart.piece(0.15f);
+            const auto late = chart.piece(0.8f);
+            CHECK(direction == D::Landing ? early.center[2] > 0 : early.center[2] < 0);
+            CHECK(std::abs(late.center[2]) < std::abs(early.center[2]));
+            const auto settled = chart.piece(1);
+            CHECK((Point{settled.center[0], settled.center[1]} == Point{224, 134}) && settled.center[2] == 0);
+        }
+        chart.playEntrance();
+        CHECK(chart.beginEntrance());
+        const auto replay = chart.piece(0.15f);
+        CHECK(near(replay.center[2], standalone.center[2]));
+        CHECK(std::equal(std::begin(replay.rotation), std::end(replay.rotation), std::begin(standalone.rotation)));
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}

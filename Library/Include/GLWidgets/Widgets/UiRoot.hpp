@@ -238,16 +238,20 @@ private:
     // `visible`: what of the widget's parent shows (its coordinates); a widget out of it is not painted, nor anything in it.
     // What arrives (Widget::arrival) is painted after all the rest, over it (it comes from elsewhere, over what is
     // there): put in `later` with the transform of where it is, when there is one to put it in.
-    struct Later {
-        Widget* widget = nullptr;
-        paint::Transform transform;         // its parent's, on the target
-        std::uint64_t sequence = 0;
-        std::optional<Arrival> chartCarrier;
-        Rect panel;
+    struct PaintItem {
+        Widget* widget;
+        paint::Transform transform;        // its parent's, on the target
+        std::optional<Rect> clip;
+        Rect visible;
     };
-    static void paintTree(Widget& widget, PaintContext& context, const Rect& visible, std::vector<Later>* later = nullptr,
-                          const Arrival* controls = nullptr, Rect panel = {},
-                          std::vector<Later>* charts = nullptr, const Arrival* chartCarrier = nullptr);
+    struct Later {
+        PaintItem item;
+        Arrival motion;
+    };
+    struct MotionPass;
+    static void paintForeground(const Later& item, PaintContext& context);
+    static void paintTree(Widget& widget, PaintContext& context, const Rect& visible,
+                          std::vector<Later>* later = nullptr, const MotionPass* pass = nullptr);
     static Widget* hit(Widget& widget, Point point);     // `point` in the widget's parent's coordinates
 
     const UiContext& context_;

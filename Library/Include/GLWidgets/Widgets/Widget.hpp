@@ -133,8 +133,8 @@ struct TextEvent {
 // popIn, turnIn, unfoldIn on its `hinge` edge).
 // A flat surface's dock arrival: the standard spatial motion, a soft glide, or a crisp mechanical slide.
 enum class DockTransition : std::uint8_t { Standard, Soft, Mechanical };
-enum class LandingMotion : std::uint8_t { Cascade, Swing, Gather, Glide, Bank, Rain, FallingLeaves };
-enum class RisingMotion : std::uint8_t { FromBehind, Pop, Turn, Unfold, Bank, Fan, LiftWave };
+enum class LandingMotion : std::uint8_t { Cascade, Swing, Gather, Glide, Bank, Rain, FallingLeaves, LiftAndSettle, Peel };
+enum class RisingMotion : std::uint8_t { FromBehind, Pop, Turn, Unfold, Bank, Fan, LiftWave, Pivot, HoverSettle };
 
 class Widget;
 using ArrivalBounds = std::unordered_map<const Widget*, Rect>;
@@ -146,12 +146,29 @@ struct Arrival {
     LandingMotion landing = LandingMotion::Cascade;
     RisingMotion rising = RisingMotion::FromBehind;
     paint::Edge hinge = paint::Edge::Top;
-    // Present for a dock transition painted one control at a time. Owned by the moving stack.
+    // Previous positions of individual controls. Normalized when stages have a source window.
     const ArrivalBounds* controls = nullptr;
     DockTransition transition = DockTransition::Standard;
     std::uint64_t sequence = 0;           // newer dock operations paint above earlier ones still in motion
     // Charts replay their own pieces, carried rigidly instead of transformed a second time.
-    const ArrivalBounds* chartBounds = nullptr;
+    bool carryCharts = false;
+    bool individualControls = false;
+    bool usesControlMotion() const { return controls || individualControls; }
+    struct LandingStages {
+        const Widget* page;
+        float frameProgress = 0;
+        float pageProgress = 0;
+        const Widget* tab = nullptr;
+        float tabProgress = 0;
+        // The floating window in destination dips. Control origins are normalized to it.
+        std::optional<Rect> sourceWindow{};
+    };
+    std::optional<LandingStages> stages{};
+    float opacity = 1;
+    // A drop point in the destination root when the host has no shared desktop coordinates.
+    std::optional<Point> localDrop{};
+    bool dockTab = false;
+    bool floatingPanel = false;
 };
 
 struct GLW_EXPORT PaintContext {
