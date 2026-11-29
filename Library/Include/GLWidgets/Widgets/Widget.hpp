@@ -150,6 +150,8 @@ struct Arrival {
     const ArrivalBounds* controls = nullptr;
     DockTransition transition = DockTransition::Standard;
     std::uint64_t sequence = 0;           // newer dock operations paint above earlier ones still in motion
+    // Charts replay their own pieces, carried rigidly instead of transformed a second time.
+    const ArrivalBounds* chartBounds = nullptr;
 };
 
 struct GLW_EXPORT PaintContext {

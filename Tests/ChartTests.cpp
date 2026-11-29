@@ -1679,3 +1679,24 @@ TEST(aFlameGraphsFramesOfGlassReadWhatIsUnderThemOnce) {
         glass += v.kind > 5.5f && v.kind < 6.5f ? 1 : 0;
     CHECK(glass > 40 * 4 && paint::Renderer::backdropCaptures(list).size() == 1);
 }
+
+TEST(chartReplayAndSynchronizedEntranceShareTheirNaturalDuration) {
+    struct Probe : Gauge { using Chart::entranceProgress; };
+    tests::testScheduler().setAnimationsEnabled(true);
+    Shown<Probe> view;
+    auto style = tests::testContext().theme.chart;
+    style.entrance = std::chrono::milliseconds(1200);
+    view.chart->setStyle(style);
+    const auto duration = view.chart->entranceDuration();
+    CHECK(duration == std::chrono::milliseconds(1200));
+    view.chart->playEntrance();
+    view.paint();
+    tests::advance(duration / 2);
+    CHECK(near(view.chart->entranceProgress(), 0.5, 0.001));
+    view.chart->playEntrance(duration);
+    tests::advance(duration / 2);
+    CHECK(near(view.chart->entranceProgress(), 0.5, 0.001));
+    view.chart->setAnimated(false);
+    CHECK(view.chart->entranceDuration() == Duration::zero());
+    tests::testScheduler().setAnimationsEnabled(false);
+}

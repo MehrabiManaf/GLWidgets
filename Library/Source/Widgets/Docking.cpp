@@ -942,27 +942,36 @@ void DockTabs::land(std::optional<Rect> from, bool wholeStack, PreviousLayout pr
             item.second.y -= origin.y;
         }
     }
-    if (const UiContext* ui = context()) {
-        Widget& content = *entries_[active_].content;
-        const auto duration = ui->theme.dock.landing;
-        arrive(wholeStack ? *this : content, duration, false, from);
-        if (!landing_.running() || !content.visibleInTree())
-            return;
-        const auto replayCharts = [&](auto& visit, Widget& widget) -> void {
-            if (auto* chart = dynamic_cast<Chart*>(&widget))
-                chart->playEntrance(duration);
-            for (const auto& child : widget.children())
-                if (child->visible())
-                    visit(visit, *child);
-        };
-        replayCharts(replayCharts, content);
-    }
+    arriveWithCharts(wholeStack ? *this : *entries_[active_].content, false, from);
 }
 
 void DockTabs::rise() {
     controlBounds_.clear();
-    if (const UiContext* ui = context())
-        arrive(*this, ui->theme.dock.rising, true);
+    arriveWithCharts(*this, true);
+}
+
+void DockTabs::arriveWithCharts(const Widget& target, bool fromBehind, std::optional<Rect> from) {
+    chartEntrance_ = false;
+    const UiContext* ui = context();
+    if (!ui || entries_.empty()) return;
+    auto duration = fromBehind ? ui->theme.dock.rising : ui->theme.dock.landing;
+    std::vector<Chart*> charts;
+    Widget& content = *entries_[active_].content;
+    if (duration.count() > 0 && content.visibleInTree() && ui->scheduler && ui->scheduler->animationsEnabled()) {
+        const auto collect = [&](auto& visit, Widget& widget) -> void {
+            if (auto* chart = dynamic_cast<Chart*>(&widget); chart && chart->entranceDuration() > Duration::zero()) {
+                charts.push_back(chart);
+                duration = std::max(duration, std::chrono::duration_cast<std::chrono::milliseconds>(chart->entranceDuration()));
+            }
+            for (const auto& child : widget.children())
+                if (child->visible()) visit(visit, *child);
+        };
+        collect(collect, content);
+    }
+    chartEntrance_ = !charts.empty();
+    arrive(target, duration, fromBehind, from);
+    if (landing_.running())
+        for (auto* chart : charts) chart->playEntrance(duration);
 }
 
 void DockTabs::arrive(const Widget& target, std::chrono::milliseconds duration, bool fromBehind, std::optional<Rect> from) {
@@ -1054,6 +1063,7 @@ std::optional<Arrival> DockTabs::arrivalFor(const Widget& target) const {
         return std::nullopt;
     Arrival motion{landing_.value(), fromBehind_, from_, landingMotion_, risingMotion_};
     motion.sequence = arrivalSequence_;
+    if (chartEntrance_) motion.chartBounds = &controlBounds_;
     const UiContext* ui = context();
     motion.transition = ui ? ui->theme.dock.transition : DockTransition::Standard;
     const bool toolbar = toolbarOnly();
@@ -2105,6 +2115,9 @@ Rect DockArea::paneCell(Widget& pane, Rect cell) {
     if (!reflow_.running())
         return cell;
     auto* tabs = dynamic_cast<DockTabs*>(&pane);
+    // Lay out a travelling chart at its final size once. Its paint carrier moves
+    // it from the previous bounds while its axes and piece targets stay stable.
+    if (tabs && tabs->chartEntrance_ && tabs->landing_.running()) return cell;
     if (!tabs && &pane != center_)
         return cell;
     const auto& before = tabs ? tabs->previousCell_ : previousCenterCell_;

@@ -640,7 +640,6 @@ TEST(floatButtonFloatsAndDocksBack) {
 
     // A floating stack of one has no button. The dock command remains available.
     screen.layout();
-    Screen::Win& floating = *screen.all.front();
     CHECK(t.area->tabsOf("palette")->children()[1]->children().empty());
     t.area->tabsOf("palette")->area()->toggleFloating("palette");
     screen.closeWindows();
@@ -1342,7 +1341,7 @@ TEST(aLiveChartOnAnInactiveTabOnlyRequestsPaintWhenShown) {
     CHECK(root.needsPaint());
 }
 
-TEST(aChartReplaysItsEntranceOnlyWhenItsPanelLands) {
+TEST(aChartReplaysItsEntranceWhenItsPanelFloatsOrLands) {
     struct TestGauge : Gauge {
         using Chart::entranceProgress;
     };
@@ -1371,15 +1370,19 @@ TEST(aChartReplaysItsEntranceOnlyWhenItsPanelLands) {
     checkReady();
     t.area->toggleFloating("meter");
     CHECK(gauge.root() != t.window->root.get());
+    gauge.root()->paint(list);
+    CHECK(gauge.entranceProgress() == 0 && hidden.entranceProgress() == 1);
+    tests::advance(gauge.entranceDuration());
     checkReady();
     t.area->tabsOf("meter")->area()->toggleFloating("meter");
     CHECK(gauge.root() == t.window->root.get());
     gauge.root()->paint(list);
     CHECK(gauge.entranceProgress() == 0 && hidden.entranceProgress() == 1);
-    const auto half = screen.context.theme.dock.landing / 2;
+    const auto duration = std::max(gauge.entranceDuration(), Duration(screen.context.theme.dock.landing));
+    const auto half = duration / 2;
     tests::advance(half);
     CHECK(std::abs(gauge.entranceProgress() - 0.5f) < 0.01f);
-    tests::advance(screen.context.theme.dock.landing - half);
+    tests::advance(duration - half);
     checkReady();
     tests::testScheduler().setAnimationsEnabled(false);
 }
@@ -1940,7 +1943,7 @@ TEST(sideDockingATableKeepsTheToolbarGroupPreferredHeight) {
     auto* a = first.get(); auto* b = second.get();
     area->addToolBar("first", "First", std::move(first), &table);
     area->addToolBar("second", "Second", std::move(second), &table);
-    auto& home = screen.open(std::move(dock), {}, {800, 600});
+    screen.open(std::move(dock), {}, {800, 600});
     const float ah = a->size().height, bh = b->size().height;
     area->toggleFloating("table");
     screen.layout();
@@ -2173,5 +2176,69 @@ TEST(solidToolbarControlsTravelIndividuallyWhenFloatedAndDocked) {
     screen.layout();
     tests::advance(screen.context.theme.dock.rising / 3);
     independent(markers(*t.area->tabsOf("toolbar")->root()));
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(aTravellingChartKeepsItsOwnPieceMotionAndStableLayout) {
+    struct Probe : Gauge {
+        using Chart::entranceProgress;
+        using Chart::entranceWay;
+        void paint(PaintContext& context) override {
+            Gauge::paint(context);
+            // A chart-frame marker has no piece animation of its own.
+            context.painter.drawBrick({.center = {40, 50, 0}, .halfSize = {3, 4, 1}, .color = {1, 0, 1, 1}, .shadow = 0});
+        }
+    };
+    tests::testScheduler().setAnimationsEnabled(true);
+    for (bool nested : {false, true}) {
+        Screen screen;
+        screen.context.theme = Theme::dark(ThemeStyle::Solid);
+        Tools t(screen, {});
+        auto made = std::make_unique<Probe>();
+        auto& chart = *made;
+        auto style = screen.context.theme.chart;
+        style.entrance = std::chrono::milliseconds(1200);
+        chart.setStyle(style);
+        chart.setEntranceMotion(Chart::EntranceMotion::Rain);
+        std::unique_ptr<Widget> content;
+        if (nested) {
+            content = std::make_unique<Widget>();
+            content->add(std::move(made));
+        } else content = std::move(made);
+        t.area->addPanel({"chart", "Chart", std::move(content)}, t.graph);
+        screen.layout();
+        tests::advance(std::chrono::seconds(2));
+        const auto checkFrame = [&] {
+            paint::DrawList list;
+            chart.root()->paint(list);
+            CHECK(chart.entranceWay() == static_cast<int>(Chart::EntranceMotion::Rain));
+            CHECK(std::abs(chart.entranceProgress() - 2.0f / 3.0f) < 0.01f);
+            const auto marker = std::find_if(list.sceneVertices.begin(), list.sceneVertices.end(), [](const auto& v) {
+                return v.color == paint::packColor({1, 0, 1, 1});
+            });
+            CHECK(marker != list.sceneVertices.end());
+            if (marker == list.sceneVertices.end()) return;
+            const auto expected = chart.mapToRoot({40, 50});
+            CHECK(std::abs(marker->center[0] - expected.x) < 0.01f && std::abs(marker->center[1] - expected.y) < 0.01f);
+            CHECK(std::abs(marker->center[2]) < 0.01f);
+            CHECK(std::abs(marker->rotation[0]) < 0.0001f && std::abs(marker->rotation[1]) < 0.0001f && std::abs(marker->rotation[2]) < 0.0001f);
+            CHECK(std::abs(marker->halfSize[0] - 3) < 0.01f && std::abs(marker->halfSize[1] - 4) < 0.01f);
+        };
+        const auto duration = chart.entranceDuration();
+        t.area->toggleFloating("chart");
+        screen.layout();
+        tests::advance(duration * 2 / 3);
+        checkFrame();
+        tests::advance(duration / 3);
+        t.area->tabsOf("chart")->area()->toggleFloating("chart");
+        screen.closeWindows();
+        screen.layout();
+        const auto finalSize = chart.size();
+        tests::advance(duration / 4);
+        screen.layout();
+        CHECK(chart.size() == finalSize);
+        tests::advance(duration * 2 / 3 - duration / 4);
+        checkFrame();
+    }
     tests::testScheduler().setAnimationsEnabled(false);
 }

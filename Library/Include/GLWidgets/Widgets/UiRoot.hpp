@@ -242,9 +242,12 @@ private:
         Widget* widget = nullptr;
         paint::Transform transform;         // its parent's, on the target
         std::uint64_t sequence = 0;
+        std::optional<Arrival> chartCarrier;
+        Rect panel;
     };
     static void paintTree(Widget& widget, PaintContext& context, const Rect& visible, std::vector<Later>* later = nullptr,
-                          const Arrival* controls = nullptr, Rect panel = {});
+                          const Arrival* controls = nullptr, Rect panel = {},
+                          std::vector<Later>* charts = nullptr, const Arrival* chartCarrier = nullptr);
     static Widget* hit(Widget& widget, Point point);     // `point` in the widget's parent's coordinates
 
     const UiContext& context_;

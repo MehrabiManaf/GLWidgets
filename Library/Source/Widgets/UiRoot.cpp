@@ -3,6 +3,7 @@
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
 #include <GLWidgets/Core/Assert.hpp>
+#include <GLWidgets/Charts/Chart.hpp>
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/Action.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
@@ -369,6 +370,35 @@ void placeControl(paint::Painter& painter, const paint::Painter::Mark& mark, con
     painter.placeClipped(mark, center, pose);
 }
 
+// The chart's own entrance owns all piece rotations, scatter and staggering.
+// Its carrier only translates/scales the complete chart and settles early.
+void placeChartCarrier(paint::Painter& painter, const paint::Painter::Mark& mark, const Widget& chart,
+                       const Arrival& motion, Rect box, Rect panel, bool spatial) {
+    if (box.empty() || panel.empty()) return;
+    const float t = std::clamp(motion.progress / 0.45f, 0.0f, 1.0f);
+    if (t >= 1) return;
+    const float left = (1 - t) * (1 - t) * (1 - t);
+    paint::Lifted pose;
+    if (motion.fromBehind) {
+        pose.shift.y = 10 * left;
+        pose.scale = 1 - 0.025f * left;
+        pose.lift = spatial ? -12 * left : 0;
+    } else {
+        Rect source = box;
+        const auto found = motion.chartBounds->find(&chart);
+        if (found != motion.chartBounds->end() && !found->second.empty()) {
+            source = found->second;
+        } else if (motion.from && !motion.from->empty()) {
+            const float fit = std::min(motion.from->width / panel.width, motion.from->height / panel.height);
+            const Point at = motion.from->center() + (box.center() - panel.center()) * fit;
+            source = {at.x - box.width * fit / 2, at.y - box.height * fit / 2, box.width * fit, box.height * fit};
+        }
+        pose.shift = (source.center() - box.center()) * left;
+        pose.scale = 1 + (std::min(source.width / box.width, source.height / box.height) - 1) * left;
+    }
+    painter.placeClipped(mark, box.center(), pose);
+}
+
 void placePlanarArrival(paint::Painter& painter, const paint::Painter::Mark& mark, const Arrival& arrival, Rect area) {
     const float t = std::clamp(arrival.progress, 0.0f, 1.0f);
     if (t >= 1 || area.empty())
@@ -469,9 +499,20 @@ void UiRoot::paint(paint::DrawList& list) {
             list.foregroundStart = painter.mark().commands;
         }
         for (const Later& l : later) {
+            std::vector<Later> charts;
             painter.pushTransform(l.transform);
-            paintTree(*l.widget, context, {-1e6f, -1e6f, 2e6f, 2e6f});
+            paintTree(*l.widget, context, {-1e6f, -1e6f, 2e6f, 2e6f}, nullptr, nullptr, {}, &charts);
             painter.popTransform();
+            for (const Later& chart : charts) {
+                const auto mark = painter.mark();
+                painter.pushTransform(chart.transform);
+                const Rect box = painter.transform().map(chart.widget->bounds_);
+                paintTree(*chart.widget, context, {-1e6f, -1e6f, 2e6f, 2e6f}, nullptr, nullptr, chart.panel,
+                          nullptr, &*chart.chartCarrier);
+                painter.popTransform();
+                placeChartCarrier(painter, mark, *chart.widget, *chart.chartCarrier, box, chart.panel,
+                                  context_.theme.reliefBricks.has_value());
+            }
         }
         // A landing can disable depth for itself; retain a chart's background depth.
         list.depth = list.depth || backgroundDepth;
@@ -488,7 +529,8 @@ void UiRoot::setOverlay(std::optional<Color> color) {
     invalidatePaint();
 }
 
-void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visible, std::vector<Later>* later, const Arrival* controls, Rect panel) {
+void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visible, std::vector<Later>* later, const Arrival* controls,
+                       Rect panel, std::vector<Later>* charts, const Arrival* chartCarrier) {
     // what paints a little out of its bounds (a focus ring, a shadow) is painted while that may show
     constexpr float overhang = 24;
     if ((!widget.visible_ && !(widget.parent_ && widget.parent_->paintsHiddenChild(widget))) ||
@@ -500,8 +542,10 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
     auto arrival = widget.parent_ ? widget.parent_->childArrival(widget) : std::nullopt;
     if (!arrival)
         arrival = widget.arrival();
+    if (!charts && chartCarrier && dynamic_cast<Chart*>(&widget))
+        arrival.reset(); // the deferred chart pass already has its rigid carrier
     if (later && arrival) {
-        later->push_back({&widget, painter.transform(), arrival->sequence});
+        later->push_back({&widget, painter.transform(), arrival->sequence, {}, {}});
         return;
     }
     // arriving: all of what it paints falls in (Painter::fallIn), its bricks tested by depth as they pass one another; or
@@ -510,6 +554,14 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
     if (arrival && arrival->controls) {
         controls = &*arrival;
         panel = box;
+    }
+    if (arrival && arrival->chartBounds) {
+        chartCarrier = &*arrival;
+        panel = box;
+    }
+    if (charts && chartCarrier && dynamic_cast<Chart*>(&widget)) {
+        charts->push_back({&widget, painter.transform(), chartCarrier->sequence, *chartCarrier, panel});
+        return;
     }
     // A label belongs to the face that paints it (button, tab, checkbox). Containers
     // paint their own background and overlay separately so their controls can travel independently.
@@ -541,10 +593,10 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
         const paint::Painter::Mark childMark = lifted ? painter.mark() : paint::Painter::Mark{};
         if (const std::optional<Rect> cut = widget.childClip(*child)) {
             painter.pushClip(*cut);
-            paintTree(*child, context, inside.intersected(*cut), later, onePiece ? nullptr : controls, panel);
+            paintTree(*child, context, inside.intersected(*cut), later, onePiece ? nullptr : controls, panel, charts, chartCarrier);
             painter.popClip();
         } else {
-            paintTree(*child, context, inside, later, onePiece ? nullptr : controls, panel);
+            paintTree(*child, context, inside, later, onePiece ? nullptr : controls, panel, charts, chartCarrier);
         }
         if (lifted)
             painter.place(childMark, painter.transform().map(child->bounds_.center()), *lifted);

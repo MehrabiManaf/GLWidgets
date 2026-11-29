@@ -347,6 +347,14 @@ void Chart::playEntrance() {
     invalidatePaint();
 }
 
+Duration Chart::entranceDuration() const {
+    const Duration normal = transition();
+    if (normal <= Duration::zero()) return Duration::zero();
+    const auto own = style().entrance;
+    const Duration duration = own.count() > 0 ? Duration(own) : std::min(normal * 2, Duration(std::chrono::milliseconds(450)));
+    return std::max(duration, normal * 4);
+}
+
 void Chart::playEntrance(Duration duration) {
     playEntrance();
     beginEntrance(duration);
@@ -376,9 +384,8 @@ bool Chart::beginEntrance(std::optional<Duration> synchronizedDuration) {
     } else if (replay && ui && ui->theme.motion.varied) {
         entranceWay_ = randomWay(3);
     }
-    Duration duration = own.count() > 0 ? Duration(own) : std::min(normal * 2, Duration(std::chrono::milliseconds(450)));
-    if (replay)
-        duration = std::max(duration, normal * 4);
+    const Duration duration = replay ? entranceDuration() :
+        own.count() > 0 ? Duration(own) : std::min(normal * 2, Duration(std::chrono::milliseconds(450)));
     entrance_.set(0);
     entrance_.animateTo(scheduler(), 1, synchronizedDuration.value_or(duration), Easing::Linear);
     entering_ = entrance_.running();

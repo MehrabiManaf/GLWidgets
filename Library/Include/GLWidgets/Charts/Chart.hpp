@@ -113,6 +113,8 @@ public:
 
     // Its pieces (bars, tiles, slices) coming in again, as when it first showed them.
     void playEntrance();
+    // Duration of an explicit replay (Again), for a dock transition to share its clock.
+    Duration entranceDuration() const;
     // Start immediately and finish with the transition carrying this chart.
     void playEntrance(Duration duration);
 

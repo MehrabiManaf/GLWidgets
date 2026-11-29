@@ -175,6 +175,7 @@ private:
     void rise();
     std::optional<Arrival> arrivalFor(const Widget& target) const;
     void arrive(const Widget& target, std::chrono::milliseconds duration, bool fromBehind, std::optional<Rect> from = std::nullopt);
+    void arriveWithCharts(const Widget& target, bool fromBehind, std::optional<Rect> from = std::nullopt);
     struct Entry {
         std::string id;
         LocalizedText title;
@@ -220,6 +221,7 @@ private:
             controlBounds_.clear();
         invalidatePaint();
     }};
+    bool chartEntrance_ = false;
     std::uint64_t arrivalSequence_ = 0;
     const Widget* arrivalTarget_ = nullptr;
     bool fromBehind_ = false;
