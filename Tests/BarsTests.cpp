@@ -269,17 +269,26 @@ TEST(svgIconsAreRasterizedOnceAtEachSize) {
     const auto adjusted = static_cast<std::uint32_t>(pixel(onRed, 8, 8));
     const Color ink{(adjusted >> 24) / 255.f, ((adjusted >> 16) & 255) / 255.f, ((adjusted >> 8) & 255) / 255.f};
     const float l1 = relativeLuminance(red) + 0.05f, l2 = relativeLuminance(ink) + 0.05f;
-    CHECK(std::max(l1, l2) / std::min(l1, l2) >= 2.98f && (adjusted & 255) == 255);
+    CHECK(std::max(l1, l2) / std::min(l1, l2) > 1.1f && ink.r > ink.g && ink.g == ink.b && (adjusted & 255) == 255);
     CHECK(pixel(atlas.image(square, 16, 16, black), 8, 8) == pixel(a, 8, 8));
-    const Icon strokes = Icon::fromSvg(R"(<svg viewBox="0 0 16 16"><rect width="8" height="16" fill="#181818"/><rect x="8" width="8" height="16" fill="#eeeeee" opacity=".5"/></svg>)");
-    const PixelRect original = atlas.image(strokes, 16, 16);
-    const PixelRect dark = atlas.image(strokes, 16, 16, black);
-    const PixelRect light = atlas.image(strokes, 16, 16, Color{1, 1, 1});
-    CHECK(pixel(dark, 4, 8) != pixel(original, 4, 8));
-    CHECK(pixel(dark, 12, 8) == pixel(original, 12, 8));
-    CHECK(pixel(light, 4, 8) == pixel(original, 4, 8));
-    CHECK(pixel(light, 12, 8) != pixel(original, 12, 8));
-    CHECK((pixel(light, 12, 8) & 255) == (pixel(original, 12, 8) & 255));
+    // A colored silhouette with brighter details keeps those details distinct
+    // when the surface has nearly the same color as the silhouette.
+    const Icon artwork = Icon::fromSvg(R"(<svg viewBox="0 0 16 16">
+        <path fill="#d2dfeb" fill-rule="evenodd" d="M0 0h16v16H0zM4 4h8v8H4z"/>
+        <rect x="4" y="4" width="8" height="8" fill="#ffffff" opacity=".75"/>
+    </svg>)");
+    const PixelRect original = atlas.image(artwork, 16, 16);
+    const PixelRect light = atlas.image(artwork, 16, 16, Color{0.95f, 0.95f, 0.95f});
+    const PixelRect dark = atlas.image(artwork, 16, 16, black);
+    const auto lightness = [&](const PixelRect& r, int x) {
+        const auto p = static_cast<std::uint32_t>(pixel(r, x, 8));
+        const float alpha = static_cast<float>(p & 255);
+        return std::cbrt(relativeLuminance({(p >> 24) / alpha, ((p >> 16) & 255) / alpha, ((p >> 8) & 255) / alpha}));
+    };
+    CHECK(lightness(light, 1) < lightness(original, 1));
+    CHECK(lightness(light, 8) - lightness(light, 1) > 0.8f * (lightness(original, 8) - lightness(original, 1)));
+    CHECK(pixel(dark, 1, 8) == pixel(original, 1, 8) && pixel(dark, 8, 8) == pixel(original, 8, 8));
+    CHECK((pixel(light, 8, 8) & 255) == (pixel(original, 8, 8) & 255));
     const PixelRect m = atlas.image(mono, 16, 16);
     CHECK(pixel(m, 8, 8) == static_cast<int>(0xffffffffu));
     // not SVG: refused

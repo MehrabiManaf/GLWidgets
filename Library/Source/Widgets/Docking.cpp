@@ -1207,8 +1207,9 @@ void DockTabs::arrangeContent(const Rect& content) {
 void DockTabs::setTitleArea(bool title, float reserve, bool left) {
     // where the system places windows, it moves them too: there, the title is its caption
     const UiContext* ui = context();
-    const bool system = title && ui && ui->docking && !ui->docking->placesWindows() && !ui->docking->supportsSystemDrag();
-    const platform::HitArea caption = system ? platform::HitArea::Caption : platform::HitArea::Client;
+    auto caption = platform::HitArea::Client;
+    if (title && ui && ui->docking && !ui->docking->placesWindows())
+        caption = ui->docking->supportsSystemDrag() ? platform::HitArea::DockCaption : platform::HitArea::Caption;
     bar_->setWindowArea(caption);
     setWindowArea(caption);
     if (reserve == reserve_ && left == reserveLeft_ && title == title_)
@@ -2429,8 +2430,10 @@ void DockArea::onMouse(MouseEvent& event) {
         if (!tabs || tabs == center_)
             return;         // (a center stack's bar: its documents are not floated as one)
         const bool window = floating_ && tabs->title_;
-        if (window && !placesWindows() && (!host() || !host()->supportsSystemDrag()))
-            return;     // where the system places windows, it moves them by their title itself
+        if (window && !placesWindows() &&
+            (!host() || !host()->supportsSystemDrag() ||
+             (event.modifiers & platform::KeyModifiers::Shift) == platform::KeyModifiers::None))
+            return;     // the compositor moves the window; Shift drags its whole group for docking
         event.handled = true;
         if (window && event.clicks == 2) {
             if (!maximizable()) { event.handled = true; return; }

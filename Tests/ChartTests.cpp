@@ -1715,7 +1715,7 @@ TEST(chartTooltipsUseTheThemesPopupOpacity) {
         for (std::size_t i = 0; i < opaque.vertices.size(); ++i) {
             const auto from = opaque.vertices[i].color;
             const auto actual = glass.vertices[i].color;
-            const auto alpha = i < 4 ? from >> 24 : static_cast<std::uint32_t>(std::lround((from >> 24) * 0.88f));
+            const auto alpha = i < 4 ? from >> 24 : static_cast<std::uint32_t>(std::lround((from >> 24) * 0.92f));
             CHECK(actual == ((from & 0x00ffffffu) | (alpha << 24)));
         }
     }

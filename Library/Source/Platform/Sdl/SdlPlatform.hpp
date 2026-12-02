@@ -33,6 +33,14 @@ public:
     void setExposeHandler(std::function<void(WindowId)> handler) override;
     void setMoveHandler(std::function<void(WindowId)> handler) override;
     bool placesWindows() const override;
+    bool waylandNeedsAlpha() const { return waylandNeedsAlpha_; }
+    bool composesWindowOpacity() const {
+#ifdef GLW_OPENGL_FALLBACK
+        return openGlWindows && waylandNeedsAlpha_;
+#else
+        return false;
+#endif
+    }
     bool supportsSystemDrag() const override;
     bool startDrag(Window& from) override;
     Point mousePosition() const override;
@@ -65,6 +73,7 @@ private:
     // Wayland's repeats are SDL's own), and the text it types: dropped
     mutable bool lateRepeat_ = false;
     bool watching_ = false;
+    bool waylandNeedsAlpha_ = false;
     std::array<SDL_Cursor*, cursorCount> cursors_{};       // made the first time they are shown
     Cursor cursor_ = Cursor::Arrow;
 #ifdef GLW_HAVE_WAYLAND

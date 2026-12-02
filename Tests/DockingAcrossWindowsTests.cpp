@@ -1085,7 +1085,12 @@ TEST(theSystemCarriesAMajorWindowByItsStrip) {
     a.tabs->setActive(1);
     auto& strip = *stripOf(*a.tabs);
     const Point title = strip.mapToRoot({strip.size().width - 30, strip.size().height / 2});
-    CHECK(a.window->root->windowHitTest(title) == platform::HitArea::Client);
+    CHECK(a.window->root->windowHitTest(title) == platform::HitArea::DockCaption);
+    screen.press(*a.window, title);
+    screen.moveTo(*a.window, title + Point{12, 0});
+    screen.release(*a.window, title + Point{12, 0});
+    CHECK(!screen.systemDrag);
+    a.window->root->dispatch(platform::KeyChanged{1, platform::Key::Shift, platform::KeyModifiers::Shift, true});
     screen.press(*a.window, title);
     screen.moveTo(*a.window, title + Point{12, 0});
     CHECK(screen.systemDrag);
@@ -1204,7 +1209,12 @@ TEST(theSystemCarriesAFloatingGroupByItsTitle) {
     screen.layout();
     DockTabs* stack = g.area->tabsOf("palette");
     const Point title = titleOf(screen, *stack);
-    CHECK(floating.root->windowHitTest(title - floating.position) == platform::HitArea::Client);
+    CHECK(floating.root->windowHitTest(title - floating.position) == platform::HitArea::DockCaption);
+    screen.press(floating, title);
+    screen.moveTo(floating, title + Point{0, 20});
+    screen.release(floating, title + Point{0, 20});
+    CHECK(!screen.systemDrag);
+    floating.root->dispatch(platform::KeyChanged{1, platform::Key::Shift, platform::KeyModifiers::Shift, true});
     screen.press(floating, title);
     screen.moveTo(floating, title + Point{0, 20});
     CHECK(screen.systemDrag.has_value());

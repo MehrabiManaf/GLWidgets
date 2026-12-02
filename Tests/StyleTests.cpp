@@ -242,6 +242,23 @@ TEST(builtInPalettesKeepTextReadable) {
     }
 }
 
+TEST(dockSurfacesSeparateFromTheirWindowInBothThemes) {
+    for (const ThemeStyle style : {ThemeStyle::Solid, ThemeStyle::Glass}) {
+        for (const bool dark : {false, true}) {
+            const Theme theme = dark ? Theme::dark(style) : Theme::light(style);
+            const auto& palette = theme.palette;
+            const Color previousDock = style == ThemeStyle::Glass ? mix(palette.layer, palette.base, dark ? 0.20f : 0.10f) : palette.layer;
+            const Color frame = theme.backdrop ? theme.backdrop->base : theme.frame.background;
+            const auto gap = [](Color surface, Color backdrop) {
+                return std::cbrt(relativeLuminance(surface)) - std::cbrt(relativeLuminance(backdrop));
+            };
+            const float increase = gap(theme.dock.background, frame) - gap(previousDock, palette.window);
+            CHECK(increase > 0.008f && increase < 0.055f);
+            CHECK(dark ? frame == palette.window : theme.dock.background == previousDock);
+        }
+    }
+}
+
 TEST(customWindowColorsUseLinearLight) {
     CHECK(std::abs(relativeLuminance({0.5f, 0.5f, 0.5f, 1}) - 0.214041f) < 0.00001f);
     Palette palette = Palette::dark();

@@ -47,6 +47,7 @@ enum class HitArea : std::uint8_t {
     // the application's maximize button: the application's still (it draws it, a click on it is its own), told to the
     // system where it shows something there (Windows 11's snap layouts, over it)
     MaximizeButton,
+    DockCaption,             // native move, with a modifier to drag a dock group instead
 };
 
 // The shape of the mouse's pointer (Platform::setCursor): the system's own.
@@ -101,6 +102,8 @@ public:
     virtual void setParent(Window* parent) = 0;
     // From 0 (not seen) to 1 (opaque), where the system can (not on Wayland).
     virtual void setOpacity(float opacity) = 0;
+    // Opacity to apply when presenting into a surface with alpha.
+    virtual float compositionOpacity() const { return 1; }
     // Its corners rounded by `radius` dips (0: square), where the system can round a window: on Windows (11's own round
     // corners, 8 dips; before it, the window's shape cut so, its corners not smoothed). Whether they are now: false where
     // it cannot (macOS and Linux, for now).

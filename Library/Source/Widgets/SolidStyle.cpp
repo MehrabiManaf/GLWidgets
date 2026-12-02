@@ -102,6 +102,13 @@ void Theme::solid(Theme& t, bool dark) {
                          &t.toolTip.bevel, &t.dialog.bevel, &t.statusBar.bevel, &t.splitter.groove,
                          &t.scrollBar.trackBevel, &t.scrollBar.thumbBevel})
         bevel->relief *= 1.2f;
+    if (t.style == ThemeStyle::Solid) {
+        const float relief = t.button.bevel.relief * 0.8f;
+        t.button.bevel.relief = relief;
+        t.collapsiblePanel.bevel.relief = t.dock.tabBevel.relief = relief;
+        // The selected tab and its stack share a face and the same depth at the join.
+        t.dock.islandBevel.relief = t.majorTab.bevel.relief = relief;
+    }
     t.reliefBricks = paint::ReliefBricks{.depth = 2.25f, .roughness = 0.20f, .bevel = 0.8f};
     // seen from a little nearer than by default: their sides show toward the window's edges
     t.cameraDistance = 0.9f;
@@ -142,7 +149,8 @@ void Theme::glass(Theme& t, bool dark) {
     t.scrollBar.cornerRadius = 3;
     t.frame.popupRadius *= 0.5f;
     t.frame.windowRadius *= 0.5f;
-    t.dock.floatingOpacity = t.frame.popupOpacity = 0.88f;
+    t.dock.floatingOpacity = t.frame.popupOpacity = 0.92f;
+    t.frame.windowOpacity = dark ? 0.95f : 0.92f;
     t.dock.islandBevel.relief = 3.0f;
     t.card.bevel.relief = 3.0f;
     t.menu.bevel.relief = t.toolTip.bevel.relief = t.dialog.bevel.relief = 3.0f;

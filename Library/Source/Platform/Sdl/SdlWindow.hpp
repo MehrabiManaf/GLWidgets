@@ -29,6 +29,7 @@ public:
     bool focused() const override;
     void setParent(Window* parent) override;
     void setOpacity(float opacity) override;
+    float compositionOpacity() const override { return compositionOpacity_; }
     bool setCornerRadius(float radius) override;
     Point position() const override;
     void setPosition(Point position) override;
@@ -78,6 +79,7 @@ private:
     HitTest hitTest_;
     std::function<Size(Size)> resizeConstraint_;
     bool maximizable_ = true;
+    float compositionOpacity_ = 1;
 };
 
 } // namespace glw::platform::sdl

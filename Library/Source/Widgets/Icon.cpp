@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Widgets/Icon.hpp>
-#include "IconContrast.hpp"
 
 #include <GLWidgets/Core/Assert.hpp>
 #include <GLWidgets/Core/Error.hpp>
@@ -225,6 +224,91 @@ IconAtlas::IconAtlas(paint::TextureId texture, int size) : impl_(std::make_uniqu
 
 IconAtlas::~IconAtlas() = default;
 
+namespace {
+
+constexpr unsigned edgeCoverage = 96;
+
+Color svgInk(std::uint32_t pixel) {
+    const float scale = 1.0f / static_cast<float>(pixel >> 24);
+    return {std::min(1.0f, (pixel & 255) * scale), std::min(1.0f, ((pixel >> 8) & 255) * scale),
+            std::min(1.0f, ((pixel >> 16) & 255) * scale)};
+}
+
+struct ArtworkTone {
+    float scale = 1;
+    float offset = 0;
+};
+
+ArtworkTone artworkTone(const std::vector<std::uint32_t>& pixels, int width, int height, Color background) {
+    std::vector<float> silhouette;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const auto i = static_cast<std::size_t>(y) * width + x;
+            if ((pixels[i] >> 24) < edgeCoverage)
+                continue;
+            if (x == 0 || x + 1 == width || y == 0 || y + 1 == height ||
+                (pixels[i - 1] >> 24) < edgeCoverage || (pixels[i + 1] >> 24) < edgeCoverage ||
+                (pixels[i - width] >> 24) < edgeCoverage || (pixels[i + width] >> 24) < edgeCoverage)
+                silhouette.push_back(relativeLuminance(svgInk(pixels[i])));
+        }
+    }
+    if (silhouette.empty())
+        return {};
+    const float surface = relativeLuminance(background) + 0.05f;
+    const auto score = [&](ArtworkTone tone) {
+        float total = 0;
+        for (float light : silhouette) {
+            const float ink = tone.scale * light + tone.offset + 0.05f;
+            total += std::min(3.0f, std::max(ink, surface) / std::min(ink, surface));
+        }
+        return total / static_cast<float>(silhouette.size());
+    };
+    ArtworkTone best;
+    float readable = score(best);
+    const float maxShade = readable < 1.65f ? 0.30f : 0.18f;
+    // One affine transform in linear light preserves luminance order and hue.
+    // The small search is only done when rasterizing a new atlas variant.
+    for (int step = 1; step <= 4 && readable < 2.7f; ++step) {
+        const float amount = step / 4.0f;
+        const float lift = amount * 0.065f;
+        for (const ArtworkTone tone : {ArtworkTone{1 - maxShade * amount, 0}, ArtworkTone{1 - lift, lift}}) {
+            const float candidate = score(tone);
+            if (candidate > readable + 0.02f) {
+                best = tone;
+                readable = candidate;
+            }
+        }
+    }
+    return best;
+}
+
+void adaptArtwork(std::vector<std::uint32_t>& pixels, int width, int height, Color background) {
+    const ArtworkTone tone = artworkTone(pixels, width, height, background);
+    if (tone.scale == 1)
+        return;
+
+    std::unordered_map<std::uint32_t, std::uint32_t> shades;
+    for (auto& pixel : pixels) {
+        const auto alpha = pixel >> 24;
+        if (!alpha)
+            continue;
+        auto [it, fresh] = shades.try_emplace(pixel);
+        if (fresh) {
+            const auto channel = [tone, alpha](float s) {
+                const float linear = s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
+                const float adjusted = tone.scale * linear + tone.offset;
+                const float encoded = adjusted <= 0.0031308f ? adjusted * 12.92f : 1.055f * std::pow(adjusted, 1 / 2.4f) - 0.055f;
+                return static_cast<std::uint32_t>(std::lround(encoded * alpha));
+            };
+            const Color ink = svgInk(pixel);
+            it->second = (alpha << 24) | (channel(ink.b) << 16) | (channel(ink.g) << 8) | channel(ink.r);
+        }
+        pixel = it->second;
+    }
+}
+
+} // namespace
+
 PixelRect IconAtlas::image(const Icon& icon, int width, int height) {
     return image(icon, width, height, std::nullopt);
 }
@@ -262,23 +346,8 @@ PixelRect IconAtlas::image(const Icon& icon, int width, int height, std::optiona
     d.canvas->sync();
     d.canvas->remove(data.svg);         // the icon's reference keeps it
     const bool mono = data.monochrome;
-    if (adapt) {
-        const float luminance = relativeLuminance(*background);
-        std::unordered_map<std::uint32_t, std::uint32_t> shades;
-        for (auto& pixel : d.scratch) {
-            const auto alpha = pixel >> 24;
-            if (!alpha) continue;
-            auto [it, fresh] = shades.try_emplace(pixel);
-            if (fresh) {
-                const float scaleToInk = 1.0f / static_cast<float>(alpha);
-                const Color ink{(pixel & 255) * scaleToInk, ((pixel >> 8) & 255) * scaleToInk, ((pixel >> 16) & 255) * scaleToInk};
-                const Color shade = iconInk(ink, luminance);
-                const auto channel = [alpha](float c) { return static_cast<std::uint32_t>(std::lround(c * alpha)); };
-                it->second = (alpha << 24) | (channel(shade.b) << 16) | (channel(shade.g) << 8) | channel(shade.r);
-            }
-            pixel = it->second;
-        }
-    }
+    if (adapt)
+        adaptArtwork(d.scratch, width, height, *background);
     for (int row = 0; row < height; ++row) {
         const std::uint32_t* source = &d.scratch[static_cast<std::size_t>(row) * width];
         std::byte* target = &d.pixels[(static_cast<std::size_t>(rect.y + row) * d.size + rect.x) * 4];

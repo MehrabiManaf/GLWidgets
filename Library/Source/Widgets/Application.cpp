@@ -99,6 +99,7 @@ struct Application::Impl final : DockingHost {
     std::unique_ptr<platform::Platform> platform;
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<paint::Renderer> renderer;
+    paint::TextureId compositionTexture = paint::whiteTexture;
     std::unique_ptr<text::FontLibrary> fonts;
     std::unique_ptr<text::GlyphAtlas> atlas;
     std::unique_ptr<IconAtlas> icons;
@@ -148,7 +149,7 @@ struct Application::Impl final : DockingHost {
         context->theme = theme;
         for (const auto& w : opened) {
             w->roundCorners();
-            if (w->floatingDock_) w->applyDockOpacity();
+            w->applyDockOpacity();
             w->root_.styleChanged();
         }
         for (const auto& w : popups) {
@@ -366,12 +367,16 @@ struct Application::Impl final : DockingHost {
 
     // `w`'s list with glass in it: drawn into its own texture (its depth with it), cut at each capture (the texture
     // copied at half its size, for the glass after it to read), then copied onto the image of its surface (`size`).
-    void drawWithGlass(Window& w, rhi::CommandList& commands, PixelSize size, const std::vector<std::size_t>& captures, bool depth) {
+    void drawOffscreen(Window& w, rhi::CommandList& commands, PixelSize size, const std::vector<std::size_t>& captures, bool depth, float opacity) {
         const rhi::TextureFormat format = w.surface_->format();
         if (!w.offscreen_ || w.offscreen_->size() != size || w.offscreen_->format() != format) {
             const auto both = rhi::TextureUsage::Sampled | rhi::TextureUsage::RenderTarget;
             w.offscreen_ = device->createTexture({size, format, both});
             w.offscreenDepth_.reset();
+            w.backdrop_.reset();
+        }
+        if (!captures.empty() && !w.backdrop_) {
+            const auto both = rhi::TextureUsage::Sampled | rhi::TextureUsage::RenderTarget;
             w.backdrop_ = device->createTexture({{std::max(1, (size.width + 1) / 2), std::max(1, (size.height + 1) / 2)}, format, both});
         }
         if (depth && !w.offscreenDepth_)
@@ -391,7 +396,27 @@ struct Application::Impl final : DockingHost {
         }
         renderer->draw(commands, w.list_, w.buffers_, format, size, scale, depth, from, std::numeric_limits<std::size_t>::max(), backdrop);
         commands.endPass();
-        commands.blitToSurface(*w.offscreen_, *w.surface_);
+        if (opacity >= 1) {
+            commands.blitToSurface(*w.offscreen_, *w.surface_);
+            return;
+        }
+
+        // Composite the completed frame once, including its backdrop and labels.
+        // The painter writes premultiplied color into the transparent surface.
+        if (compositionTexture == paint::whiteTexture)
+            compositionTexture = renderer->addTexture(w.offscreen_.get());
+        else
+            renderer->setTexture(compositionTexture, w.offscreen_.get());
+        paint::DrawList composite;
+        const Rect quad{0, 0, static_cast<float>(size.width), static_cast<float>(size.height)};
+        paint::Painter painter(composite, quad, 1);
+        painter.drawImage(quad, compositionTexture, {1, 1, 1, opacity});
+        renderer->upload(commands, composite, w.compositionBuffers_);
+        if (commands.beginSurfacePass(*w.surface_, {0, 0, 0, 0})) {
+            renderer->draw(commands, composite, w.compositionBuffers_, format, size, 1);
+            commands.endPass();
+        }
+        renderer->setTexture(compositionTexture, nullptr);
     }
 
     // Lays out, paints and presents `which`. False when one had no image to draw into (Vulkan remakes its swap chain after a
@@ -423,10 +448,11 @@ struct Application::Impl final : DockingHost {
             const bool depth = w->list_.depth && !w->list_.sceneVertices.empty();
             // glass: drawn into a texture first, copied and blurred where the glass reads what is under it (and a frame
             // to save: into that texture as well, to read it back)
+            const float opacity = w->window_->compositionOpacity();
             if (const std::vector<std::size_t> captures = paint::Renderer::backdropCaptures(w->list_);
-                !captures.empty() || w->imagePath_) {
+                !captures.empty() || w->imagePath_ || opacity < 1) {
                 if (const auto size = commands->acquireSurface(*w->surface_)) {
-                    drawWithGlass(*w, *commands, *size, captures, depth);
+                    drawOffscreen(*w, *commands, *size, captures, depth, opacity);
                     if (w->imagePath_)
                         saving.push_back(w);
                 } else {
@@ -866,7 +892,7 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
     });
     root_.setSize(window_->size());
     root_.setScale(window_->scale());
-    if (floatingDock_) applyDockOpacity();
+    if (!overlay) applyDockOpacity();
     if (!overlay)
         window_->show(focus);
 }
@@ -938,8 +964,10 @@ Window::Window(Application& app, PopupRequest request, Window& parent)
 }
 
 void Window::applyDockOpacity() {
-    const float resting = floatingDock_ ? app_.impl_->context->theme.dock.floatingOpacity : 1.0f;
+    const Theme& theme = app_.impl_->context->theme;
+    const float resting = floatingDock_ ? theme.dock.floatingOpacity : theme.frame.windowOpacity;
     window_->setOpacity(std::clamp(std::min(resting, dockDragOpacity_), 0.0f, 1.0f));
+    root_.invalidatePaint();
 }
 
 void Window::roundCorners() {
@@ -960,6 +988,7 @@ void Window::applyPopupOpacity() {
     const float fade = entranceKind_ == PopupEntrance::Slide ? shown : std::min(1.0f, shown * 4);
     const float resting = app_.impl_->context->theme.frame.popupOpacity;
     window_->setOpacity(fade * std::clamp(resting, 0.0f, 1.0f));
+    root_.invalidatePaint();
 }
 
 void Window::entering() {

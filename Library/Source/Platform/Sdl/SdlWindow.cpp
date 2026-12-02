@@ -136,6 +136,8 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 SdlWindow::SdlWindow(SdlPlatform& platform, const WindowDesc& desc) : platform_(platform) {
     GLW_EXPECTS(desc.size.width > 0 && desc.size.height > 0);
     SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (platform_.composesWindowOpacity())
+        flags |= SDL_WINDOW_TRANSPARENT;
 #ifdef GLW_OPENGL_FALLBACK
     if (platform.openGlWindows) flags |= SDL_WINDOW_OPENGL;
 #endif
@@ -153,7 +155,8 @@ SdlWindow::SdlWindow(SdlPlatform& platform, const WindowDesc& desc) : platform_(
         GLW_EXPECTS(popupOf_ != nullptr);
         const float f = dipsPerUnit(popupOf_->window_);
         const Point at = desc.position.value_or(Point{});
-        flags = (flags & SDL_WINDOW_OPENGL) | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | (desc.tooltip ? SDL_WINDOW_TOOLTIP : SDL_WINDOW_POPUP_MENU);
+        flags = (flags & (SDL_WINDOW_OPENGL | SDL_WINDOW_TRANSPARENT)) | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                (desc.tooltip ? SDL_WINDOW_TOOLTIP : SDL_WINDOW_POPUP_MENU);
         window_ = SDL_CreatePopupWindow(popupOf_->window_, static_cast<int>(std::lround(at.x / f)), static_cast<int>(std::lround(at.y / f)),
                                         sizeInUnits(desc.size.width, f), sizeInUnits(desc.size.height, f), flags);
         if (!window_)
@@ -345,7 +348,10 @@ void SdlWindow::cutCorners() {
 }
 
 void SdlWindow::setOpacity(float opacity) {
-    SDL_SetWindowOpacity(window_, opacity);     // false where it cannot: the window stays opaque
+    if (platform_.composesWindowOpacity())
+        compositionOpacity_ = opacity;
+    else if (opacity != 1 || SDL_GetWindowOpacity(window_) != 1)
+        SDL_SetWindowOpacity(window_, opacity);
 }
 
 void SdlWindow::setParent(Window* parent) {
@@ -433,7 +439,11 @@ SDL_HitTestResult SDLCALL SdlWindow::hitTestCallback(SDL_Window* window, const S
     }
     switch (hit) {
     case HitArea::Client: return SDL_HITTEST_NORMAL;
-    case HitArea::Caption: return self->maximizable_ ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
+    case HitArea::DockCaption:
+        if ((SDL_GetModState() & SDL_KMOD_SHIFT) != 0)
+            return SDL_HITTEST_NORMAL;
+        [[fallthrough]];
+    case HitArea::Caption: return SDL_HITTEST_DRAGGABLE;
     case HitArea::ResizeTopLeft: return SDL_HITTEST_RESIZE_TOPLEFT;
     case HitArea::ResizeTop: return SDL_HITTEST_RESIZE_TOP;
     case HitArea::ResizeTopRight: return SDL_HITTEST_RESIZE_TOPRIGHT;

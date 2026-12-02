@@ -389,7 +389,7 @@ MajorTabStrip::~MajorTabStrip() {
 void MajorTabStrip::onRootChanged() {
     const DockingHost* host = dockingOf(*this);
     const bool systemDocking = host && !host->placesWindows() && host->supportsSystemDrag();
-    setWindowArea(systemDocking ? platform::HitArea::Client : platform::HitArea::Caption);
+    setWindowArea(systemDocking ? platform::HitArea::DockCaption : platform::HitArea::Caption);
     titlePress_.reset();
     onStyleChanged();
     refreshMenus();
@@ -403,6 +403,8 @@ void MajorTabStrip::onMouse(MouseEvent& event) {
         return;
     const Point at = mapToRoot(event.position);
     if (event.type == MouseEventType::Press && event.button == platform::MouseButton::Left) {
+        if ((event.modifiers & platform::KeyModifiers::Shift) == platform::KeyModifiers::None)
+            return;
         event.handled = true;
         if (event.clicks == 2 && window->host()) {
             window->host()->toggleMaximizeWindow();

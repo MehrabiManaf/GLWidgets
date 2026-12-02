@@ -12,6 +12,7 @@
 #include <GLWidgets/Core/Error.hpp>
 
 #include <SDL3/SDL_error.h>
+#include <SDL3/SDL_hints.h>
 
 #include <algorithm>
 #include <cstring>
@@ -23,6 +24,17 @@ namespace glw::rhi {
 std::unique_ptr<Device> createDevice(platform::Platform& platform, const DeviceDesc& desc) {
     GLW_EXPECTS(dynamic_cast<platform::sdl::SdlPlatform*>(&platform) != nullptr);
 #ifdef GLW_OPENGL_FALLBACK
+    const auto& sdl = static_cast<const platform::sdl::SdlPlatform&>(platform);
+    const char* preferred = SDL_GetHint(SDL_HINT_GPU_DRIVER);
+    // SDL GPU rejects alpha swapchains. On an older Wayland compositor,
+    // use the compatibility renderer for the lifetime of the shared device.
+    if (sdl.waylandNeedsAlpha() && (!preferred || !*preferred)) {
+        try {
+            return legacy::create(platform);
+        } catch (const Error&) {
+            // Some systems can only supply the primary backend.
+        }
+    }
     try {
         return std::make_unique<sdlgpu::SdlGpuDevice>(desc);
     } catch (const Error& primary) {

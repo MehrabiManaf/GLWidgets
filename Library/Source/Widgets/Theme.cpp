@@ -737,6 +737,25 @@ Theme Theme::fromPalette(const Palette& p, ThemeStyle style) {
         solid(t, dark);
     else if (style == ThemeStyle::Glass)
         glass(t, dark);
+
+    // Perceptual spacing between a panel and the window behind it. Fade the
+    // adjustment out for palettes whose surfaces already have enough separation.
+    const Color window = t.backdrop ? t.backdrop->base : t.frame.background;
+    const float gap = std::cbrt(relativeLuminance(t.dock.background)) - std::cbrt(relativeLuminance(window));
+    const float strength = gap >= 0 ? std::clamp((0.095f - gap) / 0.065f, 0.0f, 1.0f) : 0;
+    if (dark) {
+        const auto lift = [strength, white](Color color) { return mix(color, withAlpha(white, color.a), 0.035f * strength); };
+        t.dock.background = lift(t.dock.background);
+        t.dock.selectedTab = lift(t.dock.selectedTab);
+        t.card.background = lift(t.card.background);
+    } else {
+        const auto deepen = [strength, black](Color color) { return mix(color, withAlpha(black, color.a), 0.028f * strength); };
+        if (t.majorTab.active == t.frame.background)
+            t.majorTab.active = deepen(t.majorTab.active);
+        t.frame.background = deepen(t.frame.background);
+        if (t.backdrop)
+            t.backdrop->base = deepen(t.backdrop->base);
+    }
     return t;
 }
 
@@ -894,6 +913,7 @@ Theme Theme::blend(const Theme& a, const Theme& b, float t) {
     r.chart.barRadius = radius(a.chart.barRadius, b.chart.barRadius);
     r.dock.tabRadius = radius(a.dock.tabRadius, b.dock.tabRadius);
     r.dock.floatingOpacity = number(a.dock.floatingOpacity, b.dock.floatingOpacity);
+    r.frame.windowOpacity = number(a.frame.windowOpacity, b.frame.windowOpacity);
     r.frame.popupOpacity = number(a.frame.popupOpacity, b.frame.popupOpacity);
     const paint::Lighting& la = a.lighting;
     const paint::Lighting& lb = b.lighting;

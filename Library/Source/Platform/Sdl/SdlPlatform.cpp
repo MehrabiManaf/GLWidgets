@@ -78,6 +78,15 @@ SdlPlatform::SdlPlatform() {
     }
 #endif
 
+#ifdef GLW_OPENGL_FALLBACK
+    if (!placesWindows()) {
+        // Ask SDL on an unmapped window so this also works with a system SDL.
+        if (SDL_Window* probe = SDL_CreateWindow("GLWidgets", 1, 1, SDL_WINDOW_HIDDEN)) {
+            waylandNeedsAlpha_ = !SDL_SetWindowOpacity(probe, 0.5f);
+            SDL_DestroyWindow(probe);
+        }
+    }
+#endif
     const int version = SDL_GetVersion();
     name_ = "SDL " + std::to_string(SDL_VERSIONNUM_MAJOR(version)) + "." + std::to_string(SDL_VERSIONNUM_MINOR(version)) + "." +
             std::to_string(SDL_VERSIONNUM_MICRO(version)) + " (" + (driver ? driver : "no video driver") + ")";

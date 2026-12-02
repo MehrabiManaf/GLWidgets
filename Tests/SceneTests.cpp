@@ -14,7 +14,9 @@
 #include <GLWidgets/Text/GlyphAtlas.hpp>
 #include <GLWidgets/Text/TextLayout.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
+#include <GLWidgets/Widgets/Button.hpp>
 #include <GLWidgets/Widgets/CollapsiblePanel.hpp>
+#include <GLWidgets/Widgets/Docking.hpp>
 #include <GLWidgets/Widgets/Layout.hpp>
 #include <GLWidgets/Widgets/Theme.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
@@ -221,7 +223,7 @@ TEST(theSolidStyleIsDataTheWidgetsAlreadyKnow) {
     }
     // Plastic's shapes and light, as Plastic is
     const Theme plastic = Theme::dark(ThemeStyle::Plastic);
-    CHECK(solid.button.bevel.relief > plastic.button.bevel.relief && solid.lighting.specular == plastic.lighting.specular);
+    CHECK(near(solid.button.bevel.relief, plastic.button.bevel.relief * 1.2f * 0.8f) && solid.lighting.specular == plastic.lighting.specular);
     // blended toward it: its bricks are the target's (what is on or off is not mixed)
     CHECK(Theme::blend(plastic, solid, 0.3f).reliefBricks.has_value() && !Theme::blend(solid, plastic, 0.3f).reliefBricks);
 }
@@ -448,11 +450,11 @@ TEST(theGlassStyleRefractsLargeSurfacesAndMovesThemInSpace) {
     CHECK(glass.backdrop && glass.backdrop->directional);
     CHECK(near(glass.dock.cornerRadius, 6.5f) && near(glass.dock.tabRadius, 4.5f) && glass.button.background.normal.a < 1);
     const Theme light = Theme::light(ThemeStyle::Glass);
-    CHECK(near(glass.dock.floatingOpacity, 0.88f) && near(glass.frame.popupOpacity, 0.88f));
-    CHECK(near(light.dock.floatingOpacity, 0.88f) && near(light.frame.popupOpacity, 0.88f));
-    CHECK(solid.dock.floatingOpacity == 1 && solid.frame.popupOpacity == 1);
+    CHECK(near(glass.dock.floatingOpacity, 0.92f) && near(glass.frame.popupOpacity, 0.92f) && near(glass.frame.windowOpacity, 0.95f));
+    CHECK(near(light.dock.floatingOpacity, 0.92f) && near(light.frame.popupOpacity, 0.92f) && near(light.frame.windowOpacity, 0.92f));
+    CHECK(solid.dock.floatingOpacity == 1 && solid.frame.popupOpacity == 1 && solid.frame.windowOpacity == 1);
     const auto blended = Theme::blend(glass, solid, 0.5f);
-    CHECK(near(blended.dock.floatingOpacity, 0.94f) && near(blended.frame.popupOpacity, 0.94f));
+    CHECK(near(blended.dock.floatingOpacity, 0.96f) && near(blended.frame.popupOpacity, 0.96f) && near(blended.frame.windowOpacity, 0.975f));
     CHECK(glass.chart.entrance == solid.chart.entrance && glass.cameraDistance == solid.cameraDistance);
     CHECK(glass.motion.popupEntrance == solid.motion.popupEntrance && glass.motion.variedMenus);
     if (!glass.backdrop) return;
@@ -681,6 +683,37 @@ TEST(theSolidStylesControlsAreBricksOfTheirOwn) {
         paintScrollThumb(p, {380, 20, 12, 80}, true, true, 1, {0.5f, 0.5f, 0.5f, 1}, 4, solid.scrollBar.thumbBevel);
     }
     CHECK(list.sceneVertices.size() == 4);
+}
+
+TEST(solidButtonsDockTabsAndCollapsibleHeadersUseTheSameRelief) {
+    auto ui = tests::testContext();
+    tests::FakeHost host;
+    UiRoot root(ui, &host);
+    root.setSize({240, 120});
+    for (const bool dark : {false, true}) {
+        ui.theme = dark ? Theme::dark(ThemeStyle::Solid) : Theme::light(ThemeStyle::Solid);
+        const auto& theme = ui.theme;
+        const float halfDepth = theme.button.bevel.relief * theme.reliefBricks->depth / 2;
+        const auto checkFace = [&](std::unique_ptr<Widget> widget, Color face, std::size_t faces) {
+            root.setContent(std::move(widget));
+            DrawList list;
+            root.paint(list);
+            std::size_t vertices = 0;
+            for (const auto& vertex : list.sceneVertices) {
+                if (vertex.color != packColor(face))
+                    continue;
+                CHECK(near(vertex.halfSize[2], halfDepth));
+                ++vertices;
+            }
+            CHECK(vertices == faces * 4);
+        };
+        checkFace(std::make_unique<Button>("Apply"), theme.button.background.normal, 1);
+        checkFace(std::make_unique<CollapsiblePanel>(CollapsiblePanel::Props{.title = "Details"}),
+                  theme.collapsiblePanel.header.normal, 1);
+        auto dock = std::make_unique<DockArea>();
+        dock->addPanel({.id = "one", .title = "Selected", .content = std::make_unique<Widget>()});
+        checkFace(std::move(dock), theme.dock.background, 2);
+    }
 }
 
 TEST(theSolidStylesPopupsAreSlabsThatComeInAndItsPanelsCascade) {
