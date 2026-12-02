@@ -339,6 +339,7 @@ public:
 
     // The area has the mouse from now until it is let go (the tab may go before).
     void beginDrag(DockTabs& source, std::size_t index);
+    void beginDrag(DockTabs& source, std::size_t index, Point press);
     // The mouse at `point` (the root's coordinates): out of its stack's tab bar, the panel floats; a window dragged follows
     // the mouse; where it would go is shown (by the area it would go to).
     void dragTo(Point point, bool allowSystemDrag = true);
@@ -367,9 +368,12 @@ private:
         std::string shown;                  // of them, the one shown: shown still where they go
         Widget* target = nullptr;           // a stack, or a center (on one of its sides)
         DockSide side = DockSide::Center;
-        float share = 0.5f;                 // of the target's room, beside it (an edge's: as much as it showed)
+        float share = 0.5f;                 // of the target's room, beside it
+        float extent = 0;                   // a smaller pane keeps this length after the split is laid out
         DockArea* shownArea = nullptr;      // the one showing guides (and where it would go)
         const UiRoot* window = nullptr;     // the window following the mouse: a floating one, or the one torn off
+        Point titleGrab{};                  // the press in the tab or the stack title
+        bool tabGrab = false;
         Point grab{};                       // the mouse on the screen less that window's position
         bool tearing = false;               // the panel goes into a window of its own, after the event
         bool outOfWindow = false;           // the mouse is out of the window (where windows are not placed)
@@ -391,7 +395,8 @@ private:
     // Where the group's floating windows go above, and its panels go back to: an area with a window that stays open.
     DockArea* homeFor() const;
     // Where the panel of `source` would float, let go at `point` (the root's): its window's position and size.
-    std::pair<Point, Size> floatPlace(const DockTabs& source, Point point) const;
+    Size floatingSize(const DockTabs& source) const;
+    std::pair<Point, Size> floatPlace(const Drag& drag, Point point) const;
     // Neither guides nor where a tab would go, shown.
     void clearDrop();
     // A new stack with `panel`, beside `target` (a node), on `side`, taking `share` of its room.
@@ -407,12 +412,13 @@ private:
     // All of them, in one stack of one floating window, `shown` shown; its area.
     DockArea* floatPanels(const std::vector<std::string>& ids, const std::string& shown, Point position, Size size, bool focus);
     // A drag of `ids`, from `source`, starting: the area has the mouse until it is let go.
-    void startDrag(DockTabs& source, std::vector<std::string> ids, std::string shown);
+    void startDrag(DockTabs& source, std::vector<std::string> ids, std::string shown, Point titleGrab, bool tabGrab = false);
     // The panel dragged into a window of its own, which the drag goes on with (after the event).
     void tearOff(Point point);
     // Where it would go over `over` at `at` (the root's coordinates there), shown by the area there; `shown`, the one that
     // showed it so far.
     void showDrop(const UiRoot* over, Point at, DockArea* shown);
+    Rect sideDrop(Widget& target, DockSide side, Rect room);
     // The system's drag (out of its window, where the system carries drags between windows): over a window of the
     // application (none: off them), let go (over one of them; none: elsewhere).
     bool startSystemDrag();
@@ -480,7 +486,7 @@ private:
     // the mouse is out of the bar.
     bool reorderTo(Point point);
     void movePanels(const std::vector<std::string>& ids, const std::string& shown, Widget& target, DockSide side, float share,
-                    std::optional<Point> localDrop);
+                    std::optional<Point> localDrop, float extent = 0);
     DockTabs::PreviousLayout previousLayout(const DockTabs& stack, std::size_t index, const UiRoot* destination) const;
     std::optional<Rect> landingRect(const Widget& widget, const UiRoot* destination) const;
     std::optional<Rect> landingRect(Rect local, const UiRoot* source, const UiRoot* destination) const;

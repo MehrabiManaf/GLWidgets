@@ -195,7 +195,7 @@ protected:
                 // the area goes on with it (it has the mouse now): this tab may go
                 pressed_ = false;
                 invalidatePaint();
-                area->beginDrag(owner_, index_);
+                area->beginDrag(owner_, index_, pressPoint_);
                 area->dragTo(at);
             }
             event.handled = true;
@@ -697,17 +697,12 @@ Rect edgeGuide(Size area, bool rtl, DockSide side) {
     return {};
 }
 
-Rect edgeZone(Size area, bool rtl, DockSide side) {
-    const float across = std::min(area.width * 0.3f, 280.0f), down = std::min(area.height * 0.3f, 220.0f);
-    const bool left = (side == DockSide::Start) != rtl;
-    switch (side) {
-    case DockSide::Start:
-    case DockSide::End: return {left ? 0.0f : area.width - across, 0, across, area.height};
-    case DockSide::Top: return {0, 0, area.width, down};
-    case DockSide::Bottom: return {0, area.height - down, area.width, down};
-    case DockSide::Center: break;
-    }
-    return {};
+bool splitsHorizontally(DockSide side) {
+    return side == DockSide::Start || side == DockSide::End;
+}
+
+float along(Size size, bool horizontal) {
+    return horizontal ? size.width : size.height;
 }
 
 // Where a dropped tab goes in a stack (below its tabs) or a center (all of it), in its coordinates.
@@ -1831,7 +1826,7 @@ void DockArea::toggleFloating(std::string_view id) {
         }
         // by where its stack is, a little in from its corner, as large
         const Point position = h->toScreen(*r, tabs->mapToRoot({24, 24}));
-        floatPanels({id}, id, position, {std::max(tabs->size().width, 240.0f), std::max(tabs->size().height, 160.0f)}, true);
+        floatPanels({id}, id, position, floatingSize(*tabs), true);
     };
     if (UiRoot* r = root())
         r->defer(std::move(apply));
@@ -1844,11 +1839,12 @@ void DockArea::move(const std::vector<std::string>& ids, const std::string& show
 }
 
 void DockArea::movePanels(const std::vector<std::string>& ids, const std::string& shown, Widget& target, DockSide side, float share,
-                          std::optional<Point> localDrop) {
+                          std::optional<Point> localDrop, float extent) {
     if (ids.empty())
         return;
     DockTabs* source = tabsOf(shown);
     const bool docking = source && (source != &target || (side != DockSide::Center && source->count() > ids.size()));
+    const bool horizontal = splitsHorizontally(side);
     const UiRoot* destination = target.root();
     const auto was = docking ? landingRect(*source, destination) : std::nullopt;
     auto previous = docking ? previousLayout(*source, *source->indexOf(shown), destination) : DockTabs::PreviousLayout{};
@@ -1870,6 +1866,16 @@ void DockArea::movePanels(const std::vector<std::string>& ids, const std::string
         if (docking) {
             const bool whole = stack->count() == ids.size();
             stack->land(whole ? was : contentWas, whole, std::move(previous));
+            if (extent > 0) {
+                if (auto* split = dynamic_cast<DockSplit*>(stack->parent()); split && stack->root()) {
+                    // Removing the source may have enlarged the target's split.
+                    stack->root()->layout();
+                    const auto margin = stack->margin();
+                    const float outer = horizontal ? margin.horizontal() : margin.vertical();
+                    if (std::abs(along(stack->size(), horizontal) - extent) > 1)
+                        split->resizePane(*stack, extent + outer);
+                }
+            }
         }
     }
 }
@@ -2331,12 +2337,20 @@ std::pair<Widget*, DockArea*> DockArea::nodeAt(const UiRoot& root, Point point) 
 }
 
 void DockArea::beginDrag(DockTabs& source, std::size_t index) {
-    startDrag(source, {source.panelId(index)}, source.panelId(index));
+    const Widget& tab = *source.bar_->children()[index];
+    beginDrag(source, index, tab.mapToRoot({tab.size().width / 2, tab.size().height / 2}));
 }
 
-void DockArea::startDrag(DockTabs& source, std::vector<std::string> ids, std::string shown) {
+void DockArea::beginDrag(DockTabs& source, std::size_t index, Point press) {
+    const Widget& tab = *source.bar_->children()[index];
+    startDrag(source, {source.panelId(index)}, source.panelId(index), tab.mapFromRoot(press), true);
+}
+
+void DockArea::startDrag(DockTabs& source, std::vector<std::string> ids, std::string shown, Point titleGrab, bool tabGrab) {
     const std::size_t dragged = ids.size();
     drag_ = Drag{&source, std::move(ids), std::move(shown)};
+    drag_->titleGrab = titleGrab;
+    drag_->tabGrab = tabGrab;
     UiRoot* r = root();
     if (!r)
         return;
@@ -2364,7 +2378,7 @@ void DockArea::beginTitleDrag() {
             ids.push_back(tabs.panelId(i));
     });
     if (!h->placesWindows()) {
-        startDrag(*first, std::move(ids), first->panelId(first->active()));
+        startDrag(*first, std::move(ids), first->panelId(first->active()), {});
         return;
     }
     drag_ = Drag{first, std::move(ids), first->panelId(first->active())};
@@ -2433,12 +2447,12 @@ void DockArea::onMouse(MouseEvent& event) {
             return;
         event.handled = true;
         if (const Point moved = mapToRoot(event.position) - *titlePress_; std::hypot(moved.x, moved.y) > dragThreshold) {
-            titlePress_.reset();
+            const Point press = *std::exchange(titlePress_, std::nullopt);
             if (DockTabs* stack = std::exchange(pressedStack_, nullptr)) {
                 std::vector<std::string> ids;
                 for (std::size_t i = 0; i < stack->count(); ++i)
                     ids.push_back(stack->panelId(i));
-                startDrag(*stack, std::move(ids), stack->panelId(stack->active()));
+                startDrag(*stack, std::move(ids), stack->panelId(stack->active()), stack->mapFromRoot(press));
             } else {
                 beginTitleDrag();
             }
@@ -2457,14 +2471,27 @@ void DockArea::onMouse(MouseEvent& event) {
     }
 }
 
-std::pair<Point, Size> DockArea::floatPlace(const DockTabs& source, Point point) const {
+Size DockArea::floatingSize(const DockTabs& source) const {
+    const Size size = source.size();
+    const float inset = source.context() ? source.context()->theme.frame.contentInset : 0;
+    const float bar = std::max(0.0f, source.style().tabHeight - source.barHeight());
+    return {(size.width > 0 ? size.width : 240) + 2 * inset,
+            (size.height > 0 ? size.height : 160) + 2 * inset + bar};
+}
+
+std::pair<Point, Size> DockArea::floatPlace(const Drag& drag, Point point) const {
     const UiRoot* r = root();
-    DockingHost* h = host();
+    const DockingHost* h = host();
     if (!r || !h)
         return {};
-    // the mouse a little into its tab bar, the size of its stack
-    const Point grabbed = h->toScreen(*r, {40, 16}) - h->toScreen(*r, {});
-    return {h->toScreen(*r, point) - grabbed, Size{std::max(source.size().width, 240.0f), std::max(source.size().height, 160.0f)}};
+    Point anchor = drag.titleGrab;
+    const DockTabs& source = *drag.source;
+    if (drag.tabGrab) {
+        const Widget& tab = *source.bar_->children()[*source.indexOf(drag.shown)];
+        anchor = source.mapFromRoot(tab.mapToRoot(anchor));
+    }
+    const Point grabbed = h->toScreen(*r, anchor) - h->toScreen(*r, {});
+    return {h->toScreen(*r, point) - grabbed, floatingSize(source)};
 }
 
 void DockArea::clearDrop() {
@@ -2481,7 +2508,7 @@ void DockArea::tearOff(Point point) {
     if (!r || !h)
         return;
     drag_->tearing = true;
-    const auto [position, size] = floatPlace(*drag_->source, point);
+    const auto [position, size] = floatPlace(*drag_, point);
     r->defer([this, h, position, size] {
         if (!drag_)
             return;
@@ -2493,10 +2520,19 @@ void DockArea::tearOff(Point point) {
             h->captureMouse(false);
             return;
         }
-        drag_->source = floated->tabsOf(drag_->ids.front());
-        drag_->window = floated->root();
-        drag_->grab = h->mouseOnScreen() - position;
-        h->setWindowOpacity(*drag_->window, draggedOpacity);
+        auto& stack = *floated->tabsOf(drag_->shown);
+        auto& window = *floated->root();
+        drag_->source = &stack;
+        drag_->window = &window;
+        window.layout();
+        const Widget& anchor = drag_->tabGrab ? *stack.bar_->children()[stack.active()] : static_cast<Widget&>(stack);
+        const Size bounds = anchor.size();
+        const float height = drag_->tabGrab ? bounds.height : stack.barHeight();
+        const Point local{std::clamp(drag_->titleGrab.x, 0.0f, std::max(0.0f, bounds.width - 1)),
+                          std::clamp(drag_->titleGrab.y, 0.0f, std::max(0.0f, height - 1))};
+        drag_->grab = h->toScreen(window, anchor.mapToRoot(local)) - h->toScreen(window, {});
+        h->moveWindow(window, h->mouseOnScreen() - drag_->grab);
+        h->setWindowOpacity(window, draggedOpacity);
     });
 }
 
@@ -2517,6 +2553,7 @@ void DockArea::dragTo(Point point, bool allowSystemDrag) {
         return;
     drag_->target = nullptr;
     drag_->share = 0.5f;
+    drag_->extent = 0;
     DockArea* shown = std::exchange(drag_->shownArea, nullptr);
     UiRoot* r = root();
     if (!r)
@@ -2590,6 +2627,24 @@ std::optional<Rect> DockArea::vacantRoom() const {
     return room.width >= 32 && room.height >= 32 ? std::optional<Rect>(room) : std::nullopt;
 }
 
+Rect DockArea::sideDrop(Widget& target, DockSide side, Rect bounds) {
+    const bool horizontal = splitsHorizontally(side);
+    const float thickness = target.root() ? target.root()->context().theme.dock.splitter.thickness : 0;
+    const float room = std::max(1.0f, (horizontal ? bounds.width : bounds.height) - thickness);
+    const auto& source = *drag_->source;
+    const float wanted = along(source.size(), horizontal);
+    const float half = room / 2;
+    const float minimum = std::min(room, along(source.minimumLayoutSize(), horizontal));
+    const float remaining = room - along(target.minimumLayoutSize(), horizontal);
+    const float span = std::clamp(wanted, minimum, std::max(minimum, std::min(half, remaining)));
+    drag_->share = span / room;
+    // Keep an equal split proportional if removing the source changes the available room.
+    drag_->extent = wanted < half && !source.toolbarOnly() ? span : 0;
+    const bool far = horizontal ? (side == DockSide::End) != target.rightToLeft() : side == DockSide::Bottom;
+    return horizontal ? Rect{far ? bounds.right() - span : bounds.x, bounds.y, span, bounds.height}
+                      : Rect{bounds.x, far ? bounds.bottom() - span : bounds.y, bounds.width, span};
+}
+
 void DockArea::showDrop(const UiRoot* over, Point at, DockArea* shown) {
     auto [node, area] = over ? nodeAt(*over, at) : std::pair<Widget*, DockArea*>{};
     if (shown && shown != area)
@@ -2636,11 +2691,12 @@ void DockArea::showDrop(const UiRoot* over, Point at, DockArea* shown) {
             area->guides_->node = node;
             area->guides_->center = false;
             area->guides_->edge = s;
-            area->indicator_ = edgeZone(area->size(), areaRtl, s);
             drag_->target = area->node();
             drag_->side = s;
-            drag_->share = s == DockSide::Start || s == DockSide::End ? area->indicator_->width / std::max(1.0f, area->size().width)
-                                                                      : area->indicator_->height / std::max(1.0f, area->size().height);
+            const auto bounds = area->transformToRoot().map(Rect{0, 0, area->size().width, area->size().height});
+            const Rect zone = sideDrop(*drag_->target, s, bounds);
+            const Point offset = area->mapFromRoot({zone.x, zone.y});
+            area->indicator_ = Rect{offset.x, offset.y, zone.width, zone.height};
             area->invalidatePaint();
             drag_->shownArea = area;
             return;
@@ -2681,19 +2737,11 @@ void DockArea::showDrop(const UiRoot* over, Point at, DockArea* shown) {
     area->guides_->center = middle;
     area->indicator_.reset();
     if (side) {
-        Rect zone = dropRoom(*node);
-        const bool rtl = node->rightToLeft();
-        if (*side == DockSide::Start || *side == DockSide::End) {
-            zone.width /= 2;
-            if ((*side == DockSide::End) != rtl)        // the right half
-                zone.x += zone.width;
-        } else if (*side == DockSide::Top || *side == DockSide::Bottom) {
-            zone.height /= 2;
-            if (*side == DockSide::Bottom)
-                zone.y += zone.height;
-        }
-        const Point offset = node->mapToRoot({}) - area->mapToRoot({});
-        area->indicator_ = Rect{zone.x + offset.x, zone.y + offset.y, zone.width, zone.height};
+        const auto bounds = node->transformToRoot().map(Rect{0, 0, node->size().width, node->size().height});
+        const Rect zone = *side == DockSide::Center
+            ? node->transformToRoot().map(dropRoom(*node)) : sideDrop(*node, *side, bounds);
+        const Point offset = area->mapFromRoot({zone.x, zone.y});
+        area->indicator_ = Rect{offset.x, offset.y, zone.width, zone.height};
         drag_->target = node;
         drag_->side = *side;
     }
@@ -2706,6 +2754,7 @@ void DockArea::systemDragMoved(const UiRoot* over, Point at) {
         return;
     drag_->target = nullptr;
     drag_->share = 0.5f;
+    drag_->extent = 0;
     DockArea* shown = std::exchange(drag_->shownArea, nullptr);
     if (!over) {
         if (shown)
@@ -2732,13 +2781,14 @@ void DockArea::systemDragEnded(const UiRoot* over, Point at) {
     std::function<void()> apply;
     if (done.target) {
         const auto localDrop = over && over == done.target->root() ? std::optional<Point>{at} : std::nullopt;
-        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share, localDrop] {
-            movePanels(ids, shown, *target, side, share, localDrop);
+        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share,
+                 extent = done.extent, localDrop] {
+            movePanels(ids, shown, *target, side, share, localDrop, extent);
         };
     } else if (!over && !(floating_ && panelCount() == done.ids.size())) {
         // let go out of the application's windows: a window of its own, where the system puts it (the panels of a
         // floating window have one already)
-        const auto [position, size] = floatPlace(*done.source, {});
+        const auto [position, size] = floatPlace(done, {});
         apply = [this, ids = done.ids, shown = done.shown, position, size] { floatPanels(ids, shown, position, size, true); };
     } else {
         return;
@@ -2773,15 +2823,16 @@ void DockArea::endDrag(Point point, bool drop) {
         std::optional<Point> localDrop;
         if (h && !h->placesWindows() && r && r == done.target->root())
             localDrop = point;
-        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share, localDrop] {
-            movePanels(ids, shown, *target, side, share, localDrop);
+        apply = [this, ids = done.ids, shown = done.shown, target = done.target, side = done.side, share = done.share,
+                 extent = done.extent, localDrop] {
+            movePanels(ids, shown, *target, side, share, localDrop, extent);
         };
     } else if (h && done.window && done.window != r) {
         apply = [h, window = done.window] { h->raiseWindow(*window); };    // torn off: it has the focus now
     } else if (h && !h->placesWindows() && done.outOfWindow && !(floating_ && panelCount() == 1)) {
         // let go out of its window: a window of its own, where the system puts it (the only panel of a floating window
         // has one already)
-        const auto [position, size] = floatPlace(*done.source, point);
+        const auto [position, size] = floatPlace(done, point);
         apply = [this, ids = done.ids, shown = done.shown, position, size] { floatPanels(ids, shown, position, size, true); };
     } else {
         return;

@@ -587,6 +587,82 @@ TEST(panelFloatsAsSoonAsItLeavesItsTabBar) {
     CHECK(screen.all.front()->opacity == 1);
 }
 
+TEST(tearOffKeepsThePointPressedInTheTabAndThePanelSize) {
+    for (const bool atStart : {false, true}) {
+        Screen screen;
+        screen.context.theme = Theme::dark(ThemeStyle::Solid);
+        screen.context.theme.frame.buttonsAtStart = atStart;
+        Tools tools(screen, {100, 50});
+        DockTabs& source = *tools.area->tabsOf("palette");
+        const Size before = source.size();
+        const Widget& original = *source.children().front()->children().front();
+        const Point grab{15, 9};
+        const Point press = original.mapToRoot(grab) + tools.window->position;
+        const Point move = press + Point{310, 170};
+
+        screen.press(*tools.window, press);
+        screen.moveTo(*tools.window, move);
+        CHECK(screen.all.size() == 2);
+        auto* floated = tools.area->tabsOf("palette");
+        if (!floated || !floated->area()->floating())
+            continue;
+        auto& window = *screen.find(*floated->root());
+        const Widget& tab = *floated->children().front()->children().front();
+        const Point actual = screen.toScreen(*window.root, tab.mapToRoot(grab));
+        CHECK(std::abs(actual.x - move.x) < 1 && std::abs(actual.y - move.y) < 1);
+        CHECK(std::abs(floated->size().width - before.width) < 1 &&
+              std::abs(floated->size().height - before.height) < 1);
+        screen.release(*tools.window, move);
+    }
+}
+
+TEST(dragDockKeepsSmallPanelsAndSplitsLargePanelsEvenly) {
+    for (const bool large : {false, true}) {
+        for (const DockSide side : {DockSide::End, DockSide::Bottom}) {
+            for (const bool restricted : {false, true}) {
+                Screen screen;
+                screen.context.theme = Theme::dark(ThemeStyle::Solid);
+                screen.places = !restricted;
+                screen.carries = restricted;
+                Tools tools(screen, {0, 0});
+                tools.area->toggleFloating("palette");
+                screen.layout();
+                auto& palette = *tools.area->tabsOf("palette");
+                auto& floating = *screen.find(*palette.root());
+                floating.position = {960, 50};
+                floating.root->setSize(large ? Size{650, 470} : Size{182, 151});
+                screen.layout();
+                const auto length = [side](const Widget& pane) {
+                    return side == DockSide::End ? pane.size().width : pane.size().height;
+                };
+                const float before = length(palette);
+                const float half = (length(*tools.graph) - screen.context.theme.dock.splitter.thickness) / 2;
+                CHECK((before > half) == large);
+                const Point tab = panelTab(screen, *tools.area, "palette");
+                const Point drop = tools.graph->mapToRoot(tools.graph->guide(side).center());
+                if (restricted) {
+                    screen.press(floating, tab);
+                    screen.moveTo(floating, tab + Point{12, 0});
+                    CHECK(screen.systemDrag);
+                    if (auto drag = std::exchange(screen.systemDrag, std::nullopt)) {
+                        drag->moved(tools.window->root.get(), drop);
+                        drag->ended(tools.window->root.get(), drop);
+                        screen.closeWindows();
+                        screen.layout();
+                    }
+                } else {
+                    screen.drag(floating, tab, drop + tools.window->position);
+                }
+                const auto* landed = tools.area->tabsOf("palette");
+                CHECK(screen.all.size() == 1 && landed && landed->root() == tools.window->root.get());
+                CHECK(landed && std::abs(length(*landed) - std::min(before, half)) < 1);
+                if (large && landed)
+                    CHECK(std::abs(length(*landed) - length(*tools.graph)) < 1);
+            }
+        }
+    }
+}
+
 TEST(floatingWindowDraggedByItsTitleDocksAllItsPanels) {
     Screen screen;
     Tools t(screen, {0, 0});
@@ -1083,6 +1159,7 @@ TEST(aStacksTitleFloatsAndDocksItsGroup) {
 
     // its title dragged down out of it: the whole group floats at once, in one stack, the tab it showed shown
     const Point title = titleOf(screen, *g.tools);
+    const Point grab = g.tools->mapFromRoot(title - g.window->position);
     screen.press(*g.window, title);
     screen.moveTo(*g.window, {title.x + 10, title.y});
     screen.moveTo(*g.window, {title.x + 10, title.y + 200});
@@ -1091,6 +1168,8 @@ TEST(aStacksTitleFloatsAndDocksItsGroup) {
     CHECK(floated && floated == g.area->tabsOf("inspector") && floated->area()->floating());
     CHECK(floated->panelId(floated->active()) == "palette");
     CHECK(screen.all.front()->opacity < 1);         // following the mouse
+    const Point grabbed = screen.toScreen(*floated->root(), floated->mapToRoot(grab));
+    CHECK(std::abs(grabbed.x - title.x - 10) < 1 && std::abs(grabbed.y - title.y - 200) < 1);
 
     // let go on the graph's End guide: the group docks there as it was; its floating window goes
     const Point end = g.graph->mapToRoot(g.graph->guide(DockSide::End).center());
@@ -1968,13 +2047,14 @@ TEST(aPanelDroppedOnAWindowsEdgeGoesAlongAllOfIt) {
     // the guide at the middle of the window's end edge (the area's coordinates: the area at the window's content)
     const Point area = t.area->mapToRoot({});
     const Point edge{area.x + t.area->size().width - 10 - 14, area.y + t.area->size().height / 2};
+    const float width = t.area->tabsOf("log")->size().width;
     screen.drag(*t.window, panelTab(screen, *t.area, "log"), edge + t.window->position);
     // its stack beside all of the rest, at the end: the area's node a split of the rest and it
     DockTabs* log = t.area->tabsOf("log");
     const Widget* top = log ? log->parent() : nullptr;
     CHECK(log && top && top->parent() == t.area && top->children().back().get() == log);
-    // as wide as the room it showed (not half of the window)
-    CHECK(log && log->size().width < t.area->size().width * 0.32f && log->size().width > t.area->size().width * 0.2f);
+    const float half = (t.area->size().width - t.window->root->context().theme.dock.splitter.thickness) / 2;
+    CHECK(log && std::abs(log->size().width - std::min(width, half)) < 1);
     CHECK(t.area->tabsOf("palette") && t.area->tabsOf("palette") != log && t.area->tabsOf("graph") != log);
 }
 
