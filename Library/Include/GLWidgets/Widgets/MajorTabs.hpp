@@ -131,6 +131,7 @@ protected:
     void paintOver(PaintContext& context) override;
     void onRootChanged() override;
     void onStyleChanged() override;
+    void onMouse(MouseEvent& event) override;
 
 private:
     friend class MajorTabs;
@@ -146,6 +147,7 @@ private:
     // The strip a dragged tab would go to (this one, another window's, or none), and where in it.
     void updateDrag(Point point, bool allowSystemDrag);
     void finishDrag(Point point);
+    bool startSystemDrag(Point point, bool wholeWindow);
     void cancelSystemDrag();
     void setTarget(MajorTabStrip* target, Point point);
     void showInsertion(std::optional<float> x);
@@ -155,6 +157,7 @@ private:
     MajorTabs* tabs_;
     Widget* row_ = nullptr;
     std::optional<std::size_t> dragging_;
+    std::optional<Point> titlePress_;
     DockingHost* systemDragHost_ = nullptr;
     MajorTabStrip* insertionSource_ = nullptr;
     bool movingWindow_ = false;         // the only tab dragged: the window follows the mouse

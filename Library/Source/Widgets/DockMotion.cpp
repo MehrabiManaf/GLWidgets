@@ -28,7 +28,7 @@ float durationFraction(Duration part, Duration whole) {
     return std::chrono::duration<float>(part) / std::chrono::duration<float>(whole);
 }
 
-LandingPlane::LandingPlane(const paint::Painter& painter, Rect window) {
+LandingPlane::LandingPlane(const paint::Painter& painter, Rect window) : window_(window) {
     // Depth is a design choice. All four rays meet a shallow plane so its
     // perspective matches the floating window without a large jump in depth.
     const float z = std::min(64.0f, painter.camera().eye.z * 0.045f);
@@ -55,6 +55,11 @@ paint::Lifted LandingPlane::place(Rect normalized, Rect target, float left) cons
             .scale = std::lerp(1.0f, fit, left)};
 }
 
+Rect LandingPlane::projected(Rect normalized) const {
+    return {window_.x + normalized.x * window_.width, window_.y + normalized.y * window_.height,
+            normalized.width * window_.width, normalized.height * window_.height};
+}
+
 static std::optional<Rect> previousBounds(const Arrival& motion, const Widget& widget) {
     if (!motion.controls) return std::nullopt;
     const auto found = motion.controls->find(&widget);
@@ -71,7 +76,7 @@ template<class Motion> struct DockAnimation {
 
 constexpr DockAnimation<LandingMotion> landingAnimations[]{
     {LandingMotion::Cascade}, {LandingMotion::Swing}, {LandingMotion::Gather},
-    {LandingMotion::Glide}, {LandingMotion::Bank}, {LandingMotion::Rain, 2},
+    {LandingMotion::Glide}, {LandingMotion::Rain, 2},
     {LandingMotion::FallingLeaves, 2}, {LandingMotion::LiftAndSettle}, {LandingMotion::Peel}
 };
 constexpr DockAnimation<RisingMotion> risingAnimations[]{
@@ -115,7 +120,7 @@ Arrival dockMotion(const Theme& theme, bool fromBehind, std::optional<Rect> from
         }
         motion.individualControls = motion.rising == RisingMotion::Fan || motion.rising == RisingMotion::LiftWave;
     } else {
-        if (landing) motion.landing = *landing;
+        if (landing) motion.landing = *landing == LandingMotion::Bank ? LandingMotion::Glide : *landing;
         else if (theme.dock.variedArrivals) motion.landing = pick(landingAnimations);
         else if (localLanding && theme.reliefBricks) motion.landing = LandingMotion::LiftAndSettle;
         motion.individualControls = landing.has_value() || theme.dock.variedArrivals || usesLocalLanding(motion.landing);
@@ -124,7 +129,8 @@ Arrival dockMotion(const Theme& theme, bool fromBehind, std::optional<Rect> from
 }
 
 static paint::Lifted localLandingPose(const paint::Painter& painter, const Arrival& motion, Rect box,
-                                      float t, std::uint32_t key, float strength) {
+                                      float t, std::uint32_t key, float strength, Rect from) {
+    const bool hasSource = !from.empty();
     const bool peel = motion.landing == LandingMotion::Peel;
     // The entire panel shares a heading, but its pieces can fan out slightly.
     constexpr float tau = 6.2831853f;
@@ -139,46 +145,67 @@ static paint::Lifted localLandingPose(const paint::Painter& painter, const Arriv
     const float height = pulse(peel ? 0.37f : 0.29f);
     const float lift = std::min(74.0f, 0.065f * painter.camera().eye.z) * height * strength;
     const Point center = box.center();
-    Point approach = motion.localDrop ? (*motion.localDrop - center) * 0.32f : way * -12;
-    if (const float distance = std::hypot(approach.x, approach.y); distance > 90)
-        approach = approach * (90 / distance);
+    Point approach = hasSource ? from.center() - center : motion.localDrop ? (*motion.localDrop - center) * 0.32f : way * -12;
+    if (!hasSource)
+        if (const float distance = std::hypot(approach.x, approach.y); distance > 90)
+            approach = approach * (90 / distance);
     const float left = 1 - ease(Easing::OutCubic, t);
     const Point projected = center + approach * left + way * ((peel ? 25 : 15) * height * strength);
     const auto at = painter.unproject(projected, lift);
     // In Peel, the edge starts turning before the rest has reached its peak height.
     const float pitch = (peel ? 0.46f * pulse(0.21f) : 0.13f * height) * strength;
+    const float fit = hasSource ? std::min(from.width / box.width, from.height / box.height) : 1;
+    const float perspective = (painter.camera().eye.z - lift) / painter.camera().eye.z;
     return {.lift = lift, .turn = paint::Quaternion::axisAngle({-way.y, way.x, 0}, pitch),
-            .shift = Point{at.x, at.y} - center, .scale = 1 + 0.025f * height * strength};
+            .shift = Point{at.x, at.y} - center,
+            .scale = std::lerp(1.0f, fit, left) * perspective * (1 + 0.025f * height * strength)};
 }
 
 void paintDockFrame(paint::Painter& painter, const paint::Painter::Mark& mark, const Arrival& arrival, Rect area) {
-    Arrival frame = arrival;
-    frame.progress = arrival.stages->frameProgress;
-    if (usesLocalLanding(frame.landing)) {
-        painter.fade(mark, frame.opacity);
-        if (frame.progress < 1 && !area.empty())
-            painter.placeClipped(mark, area.center(), localLandingPose(painter, frame, area, frame.progress, 0, 0.55f));
+    const float t = arrival.stages->frameProgress;
+    if (arrival.transition != DockTransition::Standard) {
+        Arrival frame = arrival;
+        frame.progress = t;
+        paintArriving(painter, mark, frame, area);
         return;
     }
-    if (!frame.from || frame.from->empty())
-        frame.from = Rect{area.x, area.y - 24, area.width, area.height};
-    paintArriving(painter, mark, frame, area);
+    painter.fade(mark, arrival.opacity);
+    if (t >= 1 || area.empty())
+        return;
+    if (usesLocalLanding(arrival.landing)) {
+        painter.placeClipped(mark, area.center(), localLandingPose(painter, arrival, area, t, 0, 0.55f, arrival.from.value_or(Rect{})));
+        return;
+    }
+
+    const Rect from = arrival.from.value_or(Rect{area.x, area.y - 24, area.width, area.height});
+    const float travel = ease(Easing::InOutCubic, t);
+    const float arc = 4 * travel * (1 - travel);
+    const Point center = area.center();
+    const Point direction = from.center() - center;
+    const float lift = 34 * (1 - travel) + 24 * arc;
+    const auto at = painter.unproject(center + direction * (1 - travel) + Point{0, -8 * arc}, lift);
+    const float fit = std::min(from.width / area.width, from.height / area.height);
+    const float perspective = (painter.camera().eye.z - lift) / painter.camera().eye.z;
+    const float tilt = arrival.landing == LandingMotion::Swing ? -0.18f : -0.055f;
+    painter.placeClipped(mark, center, {.lift = lift, .turn = paint::Quaternion::axisAngle({1, 0, 0}, tilt * arc),
+        .shift = Point{at.x, at.y} - center, .scale = std::lerp(fit, 1.0f, travel) * perspective});
 }
 
 void placeDockPage(paint::Painter& painter, const paint::Painter::Mark& mark, const Widget& widget,
                    const Arrival& motion, Rect box, const LandingPlane* source) {
     if (box.empty()) return;
+    const auto previous = source ? previousBounds(motion, widget) : std::nullopt;
     if (usesLocalLanding(motion.landing)) {
         const float t = glw::motion::phase(motion.progress, 0, 0.62f);
         if (t >= 1) return;
         const auto key = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&widget) >> 4);
-        auto pose = localLandingPose(painter, motion, box, t, key, 0.68f);
+        const Rect from = previous ? source->projected(*previous) : Rect{};
+        auto pose = localLandingPose(painter, motion, box, t, key, 0.68f, from);
         pose.turn = {};  // The plot's own entrance animates the rotations of its pieces.
         pose.alpha = ease(Easing::OutCubic, 4 * t);
         painter.placeClipped(mark, box.center(), pose);
         return;
     }
-    const auto previous = source ? previousBounds(motion, widget) : std::nullopt;
     const float t = glw::motion::phase(motion.progress, 0, previous ? 0.52f : 0.28f);
     if (t >= 1) return;
     const float left = 1 - ease(Easing::OutCubic, t);
@@ -211,7 +238,9 @@ void placeControl(paint::Painter& painter, const paint::Painter::Mark& mark, con
     if (t >= 1)
         return;
     if (!motion.fromBehind && usesLocalLanding(motion.landing)) {
-        auto pose = localLandingPose(painter, motion, box, t, key, reach);
+        const auto previous = window ? previousBounds(motion, widget) : std::nullopt;
+        const Rect from = previous ? window->projected(*previous) : Rect{};
+        auto pose = localLandingPose(painter, motion, box, t, key, reach, from);
         pose.alpha = ease(Easing::OutCubic, 4 * t);
         painter.placeClipped(mark, center, pose);
         return;
@@ -267,15 +296,13 @@ void placeControl(paint::Painter& painter, const paint::Painter::Mark& mark, con
         case LandingMotion::Swing:
             pose.turn = paint::Quaternion::axisAngle({1, 0, 0}, 0.65f * arc);
             break;
-        case LandingMotion::Bank:
-            pose.turn = paint::Quaternion::axisAngle({0, 1, 0}, 0.42f * arc);
-            break;
         case LandingMotion::Gather:
             pose.shift = pose.shift + Point{24 * side * arc, -12 * arc};
             break;
         case LandingMotion::Cascade:
             pose.shift.y -= 24 * arc;
             break;
+        case LandingMotion::Bank:
         case LandingMotion::Glide:
         case LandingMotion::LiftAndSettle:
         case LandingMotion::Peel:
@@ -384,10 +411,10 @@ void paintArriving(paint::Painter& painter, const paint::Painter::Mark& mark, co
     }
     if (!arrival.fromBehind && usesLocalLanding(arrival.landing)) {
         if (!area.empty())
-            painter.placeClipped(mark, area.center(), localLandingPose(painter, arrival, area, arrival.progress, 0, 0.90f));
+            painter.placeClipped(mark, area.center(), localLandingPose(painter, arrival, area, arrival.progress, 0, 0.90f, arrival.from.value_or(Rect{})));
         return;
     }
-    if ((arrival.fromBehind && arrival.rising == RisingMotion::Bank) || (!arrival.fromBehind && arrival.landing == LandingMotion::Bank)) {
+    if (arrival.fromBehind && arrival.rising == RisingMotion::Bank) {
         Point direction{0, 1};
         if (arrival.hinge == paint::Edge::Left || arrival.hinge == paint::Edge::Right)
             direction = {arrival.hinge == paint::Edge::Left ? 1.0f : -1.0f, 0};
@@ -407,7 +434,7 @@ void paintArriving(paint::Painter& painter, const paint::Painter::Mark& mark, co
         using Path = paint::Painter::FallPath;
         const Rect& source = arrival.from && !arrival.from->empty() ? *arrival.from : area;
         painter.arriveFrom(mark, arrival.progress, area, source, arrival.landing == LandingMotion::Rain ? Path::Rain : Path::FallingLeaves);
-    } else if (arrival.landing == LandingMotion::Glide) {
+    } else if (arrival.landing == LandingMotion::Glide || arrival.landing == LandingMotion::Bank) {
         painter.glideIn(mark, arrival.progress, area, arrival.from.value_or(area));
     } else if (arrival.from && arrival.landing == LandingMotion::Swing) {
         painter.swingIn(mark, arrival.progress, area, *arrival.from);

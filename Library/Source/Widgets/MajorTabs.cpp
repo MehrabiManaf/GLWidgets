@@ -387,8 +387,39 @@ MajorTabStrip::~MajorTabStrip() {
 }
 
 void MajorTabStrip::onRootChanged() {
+    const DockingHost* host = dockingOf(*this);
+    const bool systemDocking = host && !host->placesWindows() && host->supportsSystemDrag();
+    setWindowArea(systemDocking ? platform::HitArea::Client : platform::HitArea::Caption);
+    titlePress_.reset();
     onStyleChanged();
     refreshMenus();
+}
+
+void MajorTabStrip::onMouse(MouseEvent& event) {
+    auto* host = dockingOf(*this);
+    auto* window = root();
+    if (!window || !host || host->placesWindows() || !host->supportsSystemDrag() ||
+        !tabs_ || tabs_->count() == 0 || systemDragHost_)
+        return;
+    const Point at = mapToRoot(event.position);
+    if (event.type == MouseEventType::Press && event.button == platform::MouseButton::Left) {
+        event.handled = true;
+        if (event.clicks == 2 && window->host()) {
+            window->host()->toggleMaximizeWindow();
+            return;
+        }
+        titlePress_ = at;
+        window->captureMouse(*this);
+    } else if (event.type == MouseEventType::Move && titlePress_) {
+        event.handled = true;
+        const Point delta = at - *titlePress_;
+        if (std::hypot(delta.x, delta.y) > dragThreshold && startSystemDrag(at, true))
+            titlePress_.reset();
+    } else if (event.type == MouseEventType::Release && event.button == platform::MouseButton::Left && titlePress_) {
+        event.handled = true;
+        titlePress_.reset();
+        window->releaseMouse();
+    }
 }
 
 void MajorTabStrip::refreshMenus() {
@@ -568,6 +599,39 @@ void MajorTabStrip::cancelSystemDrag() {
     }
 }
 
+bool MajorTabStrip::startSystemDrag(Point point, bool wholeWindow) {
+    UiRoot* r = root();
+    DockingHost* host = dockingOf(*this);
+    if (!r || !host || host->placesWindows())
+        return false;
+    const auto locate = [this, wholeWindow](const UiRoot* over, Point at) {
+        return over && (!wholeWindow || over != root()) ? stripAt(*over, at) : nullptr;
+    };
+    if (!host->startSystemDrag(*r, {
+            .moved = [this, locate](const UiRoot* over, Point at) { setTarget(locate(over, at), at); },
+            .ended = [this, locate, host, wholeWindow, point](const UiRoot* over, Point at) {
+                systemDragHost_ = nullptr;
+                if (UiRoot* source = root())
+                    source->releaseMouse();
+                auto* target = locate(over, at);
+                if (wholeWindow) {
+                    host->captureMouse(false);
+                    setTarget(nullptr, {});
+                    if (target) mergeInto(*target, at);
+                } else {
+                    setTarget(target, at);
+                    finishDrag(point);
+                }
+            }}))
+        return false;
+    systemDragHost_ = host;
+    if (dragging_)
+        static_cast<MajorTab&>(*row_->children()[*dragging_]).clearPress();
+    else
+        host->captureMouse(true);
+    return true;
+}
+
 void MajorTabStrip::dragTo(Point point) {
     updateDrag(point, true);
 }
@@ -590,6 +654,10 @@ void MajorTabStrip::updateDrag(Point point, bool allowSystemDrag) {
         setTarget(target, hit.point);
         return;
     }
+    // A single tab has nowhere to reorder. Request the compositor drag while
+    // the press is still on the surface, before waiting for another window.
+    if (allowSystemDrag && tabs_ && tabs_->count() == 1 && startSystemDrag(point, false))
+        return;
     // along this strip (a little above or below it too), the tab moves in it
     const Point local = mapFromRoot(point);
     if (local.x >= 0 && local.x <= size().width && local.y >= -stripReach && local.y <= size().height + stripReach) {
@@ -599,20 +667,8 @@ void MajorTabStrip::updateDrag(Point point, bool allowSystemDrag) {
     }
     if (!host->placesWindows()) {
         setTarget(nullptr, point);
-        if (allowSystemDrag && host->startSystemDrag(*r, {
-                .moved = [this](const UiRoot* over, Point at) {
-                    setTarget(over ? stripAt(*over, at) : nullptr, at);
-                },
-                .ended = [this, point](const UiRoot* over, Point at) {
-                    systemDragHost_ = nullptr;
-                    setTarget(over ? stripAt(*over, at) : nullptr, at);
-                    if (UiRoot* source = root())
-                        source->releaseMouse();
-                    finishDrag(point);
-                }})) {
-            systemDragHost_ = host;
-            static_cast<MajorTab&>(*row_->children()[*dragging_]).clearPress();
-        }
+        if (allowSystemDrag)
+            startSystemDrag(point, false);
         return;
     }
     const DockingHost::Hit hit = host->windowAt(host->toScreen(*r, point));

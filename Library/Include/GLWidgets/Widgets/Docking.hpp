@@ -341,7 +341,7 @@ public:
     void beginDrag(DockTabs& source, std::size_t index);
     // The mouse at `point` (the root's coordinates): out of its stack's tab bar, the panel floats; a window dragged follows
     // the mouse; where it would go is shown (by the area it would go to).
-    void dragTo(Point point);
+    void dragTo(Point point, bool allowSystemDrag = true);
     // Let go at `point`: the panel (the panels of the window dragged) moves there (after the event) when `drop` and it can.
     void endDrag(Point point, bool drop);
     bool dragging() const { return drag_.has_value(); }
@@ -415,6 +415,7 @@ private:
     void showDrop(const UiRoot* over, Point at, DockArea* shown);
     // The system's drag (out of its window, where the system carries drags between windows): over a window of the
     // application (none: off them), let go (over one of them; none: elsewhere).
+    bool startSystemDrag();
     void systemDragMoved(const UiRoot* over, Point at);
     void systemDragEnded(const UiRoot* over, Point at);
     // The stack of this area whose title (its tab bar where it has no tab) is at `point` (its coordinates), if one is.
@@ -478,12 +479,11 @@ private:
     // A tab dragged along its stack's tab bar (`point`, the root's dips): put where it is among the others. False when
     // the mouse is out of the bar.
     bool reorderTo(Point point);
-    // Where `widget` is on the screen (none without a host or a window); a rect of the screen in `widget`'s root's dips.
     void movePanels(const std::vector<std::string>& ids, const std::string& shown, Widget& target, DockSide side, float share,
                     std::optional<Point> localDrop);
-    DockTabs::PreviousLayout previousLayout(const DockTabs& stack, std::size_t index) const;
-    std::optional<Rect> screenRect(const Widget& widget) const;
-    std::optional<Rect> inRoot(const Widget& widget, std::optional<Rect> screen) const;
+    DockTabs::PreviousLayout previousLayout(const DockTabs& stack, std::size_t index, const UiRoot* destination) const;
+    std::optional<Rect> landingRect(const Widget& widget, const UiRoot* destination) const;
+    std::optional<Rect> landingRect(Rect local, const UiRoot* source, const UiRoot* destination) const;
 };
 
 } // namespace glw

@@ -160,7 +160,7 @@ struct Arrival {
         float pageProgress = 0;
         const Widget* tab = nullptr;
         float tabProgress = 0;
-        // The floating window in destination dips. Control origins are normalized to it.
+        // The source window in destination dips. Control origins are normalized to it.
         std::optional<Rect> sourceWindow{};
     };
     std::optional<LandingStages> stages{};

@@ -55,18 +55,30 @@ SdlPlatform::SdlPlatform() {
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     // a click on a window of the application that is not in front acts too (a tab of it, after a floating panel's window)
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+#ifdef GLW_HAVE_WAYLAND
+    wayland_ = WaylandDrag::prepare();
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::string error = sdlError("SDL_Init");
+#ifdef GLW_HAVE_WAYLAND
+        wayland_.reset();
+        SDL_Quit();
+#endif
         platformExists = false;
         throw Error(error);
     }
     wakeUpEvent_ = SDL_RegisterEvents(1);
+    const char* driver = SDL_GetCurrentVideoDriver();
 #ifdef GLW_HAVE_WAYLAND
-    wayland_ = WaylandDrag::make();         // (none on another video driver)
+    if (driver && std::string_view(driver) == "wayland") {
+        if (!wayland_)
+            wayland_ = WaylandDrag::make();
+    } else {
+        wayland_.reset();
+    }
 #endif
 
     const int version = SDL_GetVersion();
-    const char* driver = SDL_GetCurrentVideoDriver();
     name_ = "SDL " + std::to_string(SDL_VERSIONNUM_MAJOR(version)) + "." + std::to_string(SDL_VERSIONNUM_MINOR(version)) + "." +
             std::to_string(SDL_VERSIONNUM_MICRO(version)) + " (" + (driver ? driver : "no video driver") + ")";
 }

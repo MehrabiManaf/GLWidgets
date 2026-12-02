@@ -365,7 +365,8 @@ void UiRoot::paintForeground(const Later& later, PaintContext& context) {
     if (const auto& stages = motion.stages) {
         std::vector<PaintItem> deferred;
         if (stages->page != &widget) {
-            const auto mark = painter.mark();
+            auto mark = painter.mark();
+            mark.coverProjectedClip = true;
             // The stack leads. Defer its tab and page to their own overlapping phases.
             MotionPass frame{motion, bounds, stages->page, &deferred};
             paintPart(later.item, &frame);
@@ -382,7 +383,8 @@ void UiRoot::paintForeground(const Later& later, PaintContext& context) {
             const Rect box = part.transform.map(part.widget->bounds_);
             if (part.widget == stages->tab) {
                 if (const auto tab = part.widget->arrival(); tab && tab->opacity > 0) {
-                    const auto mark = painter.mark();
+                    auto mark = painter.mark();
+                    mark.coverProjectedClip = true;
                     paintPart(part);
                     paintArriving(painter, mark, *tab, box);
                 }
@@ -393,7 +395,8 @@ void UiRoot::paintForeground(const Later& later, PaintContext& context) {
                 MotionPass pieces{.motion = page, .panel = box, .source = plane};
                 paintPart(part, &pieces);
             } else {
-                const auto mark = painter.mark();
+                auto mark = painter.mark();
+                mark.coverProjectedClip = true;
                 paintPart(part);
                 placeDockPage(painter, mark, *part.widget, page, box, plane);
             }
@@ -406,7 +409,7 @@ void UiRoot::paintForeground(const Later& later, PaintContext& context) {
     auto mark = painter.mark();
     // A floating panel moves as a surface. A tighter approximation would cut
     // off the near edges of its title and its first rows during a turn.
-    mark.coverProjectedClip = motion.floatingPanel;
+    mark.coverProjectedClip = motion.floatingPanel || motion.dockTab;
     paintPart(later.item, &rising);
     if (!motion.usesControlMotion()) paintArriving(painter, mark, motion, bounds);
     for (const PaintItem& chart : charts) {
@@ -450,7 +453,8 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
         return dynamic_cast<const Label*>(child.get()) != nullptr;
     }));
     const Rect box = controls ? painter.transform().map(widget.bounds_) : Rect{};
-    const paint::Painter::Mark mark = controls ? painter.mark() : paint::Painter::Mark{};
+    auto mark = controls ? painter.mark() : paint::Painter::Mark{};
+    mark.coverProjectedClip = controls && controls->stages;
     painter.pushTransform({1, {widget.bounds_.x, widget.bounds_.y}});
     widget.paint(context);
     if (controls && !onePiece)
@@ -484,7 +488,8 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
         painter.popTransform();
     if (widget.clipsChildren_)
         painter.popClip();
-    const auto overlay = controls && !onePiece ? painter.mark() : mark;
+    auto overlay = controls && !onePiece ? painter.mark() : mark;
+    overlay.coverProjectedClip = mark.coverProjectedClip;
     widget.paintOver(context);
     painter.popTransform();
     if (viewport && controls->fromBehind)

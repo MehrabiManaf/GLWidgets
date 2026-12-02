@@ -19,8 +19,10 @@ class LandingPlane {
 public:
     LandingPlane(const paint::Painter& painter, Rect window);
     paint::Lifted place(Rect normalized, Rect target, float left) const;
+    Rect projected(Rect normalized) const;
 
 private:
+    Rect window_;
     paint::Float3 at(float x, float y) const;
     std::array<paint::Float3, 4> corners_;
 };

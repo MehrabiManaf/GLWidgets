@@ -988,7 +988,7 @@ TEST(theSystemCarriesTheLastMajorTabBackToAnotherStrip) {
     Documents b(screen, {1000, 0}, {"two"});
     const Point from = majorTab(screen, *a.tabs, 0);
     screen.press(*a.window, from);
-    screen.moveTo(*a.window, from + Point{0, 90});
+    screen.moveTo(*a.window, from + Point{12, 0});
     CHECK(screen.systemDrag.has_value());
     if (!screen.systemDrag)
         return;
@@ -998,6 +998,30 @@ TEST(theSystemCarriesTheLastMajorTabBackToAnotherStrip) {
     drag.ended(b.window->root.get(), at);
     screen.closeWindows();
     CHECK(screen.all.size() == 1 && b.tabs->count() == 2 && screen.captures == 0);
+}
+
+TEST(theSystemCarriesAMajorWindowByItsStrip) {
+    Screen screen;
+    screen.places = false;
+    screen.carries = true;
+    Documents a(screen, {0, 0}, {"one", "two"});
+    Documents b(screen, {1000, 0}, {"three"});
+    a.tabs->setActive(1);
+    auto& strip = *stripOf(*a.tabs);
+    const Point title = strip.mapToRoot({strip.size().width - 30, strip.size().height / 2});
+    CHECK(a.window->root->windowHitTest(title) == platform::HitArea::Client);
+    screen.press(*a.window, title);
+    screen.moveTo(*a.window, title + Point{12, 0});
+    CHECK(screen.systemDrag);
+    if (!screen.systemDrag)
+        return;
+    const auto drag = *std::exchange(screen.systemDrag, std::nullopt);
+    const Point drop = majorTab(screen, *b.tabs, 0) - b.window->position;
+    drag.moved(b.window->root.get(), drop);
+    drag.ended(b.window->root.get(), drop);
+    screen.closeWindows();
+    CHECK(screen.all.size() == 1 && b.tabs->count() == 3 && screen.captures == 0);
+    CHECK(b.tabs->title(b.tabs->active()).source == "two");
 }
 
 TEST(whereWindowsAreNotPlacedAMajorTabOpensAWindowOfItsOwn) {
@@ -1104,7 +1128,6 @@ TEST(theSystemCarriesAFloatingGroupByItsTitle) {
     CHECK(floating.root->windowHitTest(title - floating.position) == platform::HitArea::Client);
     screen.press(floating, title);
     screen.moveTo(floating, title + Point{0, 20});
-    screen.moveTo(floating, title + Point{800, 100});
     CHECK(screen.systemDrag.has_value());
     if (!screen.systemDrag)
         return;
@@ -1590,6 +1613,74 @@ TEST(aDockedStackLeadsItsTabAndContentByTwoShortIntervals) {
     tests::advance(quarter + std::chrono::milliseconds(1));
     t.window->root->paint(list);
     CHECK(!tab() && list.foregroundStart == std::numeric_limits<std::size_t>::max());
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(restrictedDockingKeepsTheSourcePositionsOfToolbarControls) {
+    struct Marker final : Widget {
+        void paint(PaintContext& context) override {
+            context.painter.drawBrick({.center = {size().width / 2, size().height / 2, 0},
+                                       .halfSize = {8, 5, 1}, .color = {1, 0, 1, 1}, .shadow = 0});
+        }
+    };
+
+    tests::testScheduler().setAnimationsEnabled(true);
+    Screen screen;
+    screen.places = false;
+    screen.carries = true;
+    screen.context.theme = Theme::dark(ThemeStyle::Solid);
+    Tools t(screen, {400, 200});
+    auto bar = std::make_unique<ToolBar>();
+    auto made = std::make_unique<Marker>();
+    made->setMinimumSize({30, 30});
+    Widget& marker = bar->addWidget(std::move(made));
+    auto& source = t.area->addToolBar("toolbar", "Toolbar", std::move(bar));
+    source.setTabBarHidden(false);
+    t.area->setLandingMotion(LandingMotion::Peel);
+    tests::advance(std::chrono::seconds(1));
+    screen.layout();
+
+    const auto bounds = [](const Widget& widget) {
+        const Size size = widget.size();
+        return widget.transformToRoot().map(Rect{0, 0, size.width, size.height});
+    };
+    const Rect frame = bounds(source);
+    const Rect control = bounds(marker);
+
+    const Point from = panelTab(screen, *t.area, "toolbar");
+    const Size area = t.area->size();
+    const Point to = t.area->mapToRoot({area.width / 2, area.height - 24}) + t.window->position;
+    screen.drag(*t.window, from, to);
+    CHECK(screen.all.size() == 1 && screen.systemDrags == 0);
+    const auto* landed = t.area->tabsOf("toolbar");
+    CHECK(landed && landed->root() == t.window->root.get() && bounds(*landed).y > frame.y);
+    if (landed) {
+        paint::DrawList list;
+        std::optional<Point> first;
+        const Duration step = std::chrono::milliseconds(2);
+        for (Duration elapsed{}; !first && elapsed < screen.context.theme.dock.landing; elapsed += step) {
+            t.window->root->paint(list);
+            for (std::size_t i = list.foregroundStart; i < list.commands.size() && !first; ++i) {
+                const auto& command = list.commands[i];
+                if (!command.scene)
+                    continue;
+                for (std::uint32_t j = command.firstIndex; j < command.firstIndex + command.indexCount; ++j) {
+                    const auto& vertex = list.sceneVertices[list.indices[j]];
+                    if ((vertex.color & 0x00ffffffu) != (paint::packColor({1, 0, 1, 1}) & 0x00ffffffu) ||
+                        (vertex.color >> 24) == 0)
+                        continue;
+                    const float scale = vertex.eye[2] / (vertex.eye[2] - vertex.center[2]);
+                    const Point at{vertex.eye[0] + (vertex.center[0] - vertex.eye[0]) * scale,
+                                   vertex.eye[1] + (vertex.center[1] - vertex.eye[1]) * scale};
+                    CHECK(command.clip.contains(at));
+                    first = at;
+                    break;
+                }
+            }
+            tests::advance(step);
+        }
+        CHECK(first && std::hypot(first->x - control.center().x, first->y - control.center().y) < 24);
+    }
     tests::testScheduler().setAnimationsEnabled(false);
 }
 

@@ -4,6 +4,8 @@
 
 #include "Platform/Sdl/SdlWindow.hpp"
 
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_stdinc.h>
 
@@ -12,7 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <string>
+#include <string_view>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -36,6 +38,7 @@ struct WaylandDrag::Impl {
     wl_data_device_manager* manager = nullptr;
     wl_data_device* device = nullptr;
     std::uint32_t managerVersion = 0;
+    bool kwin = false;
     std::uint32_t pressSerial = 0;          // of the last press of a button: what a drag starts from
 
     // the drag from here
@@ -127,6 +130,8 @@ void global(void* data, wl_registry* registry, std::uint32_t name, const char* i
     } else if (!d.manager && std::strcmp(interface, wl_data_device_manager_interface.name) == 0) {
         d.managerVersion = std::min<std::uint32_t>(version, 3);
         d.manager = static_cast<wl_data_device_manager*>(wl_registry_bind(registry, name, &wl_data_device_manager_interface, d.managerVersion));
+    } else if (std::strcmp(interface, "org_kde_kwin_shadow_manager") == 0) {
+        d.kwin = true;
     }
 }
 
@@ -213,8 +218,6 @@ void deviceEnter(void* data, wl_data_device*, std::uint32_t serial, wl_surface* 
             wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE, WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
         d.at = d.pointOn(d.over, x, y);
         d.emit(DragMoved{d.over, d.at});
-    } else {
-        wl_data_offer_accept(offer, serial, nullptr);
     }
 }
 
@@ -285,27 +288,64 @@ WaylandDrag::WaylandDrag(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
 WaylandDrag::~WaylandDrag() = default;
 
+std::unique_ptr<WaylandDrag> WaylandDrag::prepare() {
+    if (SDL_WasInit(SDL_INIT_VIDEO))
+        return nullptr;
+    if (const char* drivers = SDL_GetHint(SDL_HINT_VIDEO_DRIVER);
+        drivers && *drivers && std::string_view(drivers).find("wayland") == std::string_view::npos)
+        return nullptr;
+
+    const auto props = SDL_GetGlobalProperties();
+    auto* display = static_cast<wl_display*>(SDL_GetPointerProperty(props, SDL_PROP_GLOBAL_VIDEO_WAYLAND_WL_DISPLAY_POINTER, nullptr));
+    if (!display) {
+        const char* session = SDL_getenv("XDG_SESSION_TYPE");
+        if (!SDL_getenv("WAYLAND_DISPLAY") && !SDL_getenv("WAYLAND_SOCKET") && (!session || std::strcmp(session, "wayland") != 0))
+            return nullptr;
+        display = wl_display_connect(nullptr);
+        if (!display)
+            return nullptr;
+        if (!SDL_SetPointerPropertyWithCleanup(props, SDL_PROP_GLOBAL_VIDEO_WAYLAND_WL_DISPLAY_POINTER, display,
+                [](void*, void* value) { wl_display_disconnect(static_cast<wl_display*>(value)); }, nullptr))
+            return nullptr;
+    }
+    return make(display, true);
+}
+
 std::unique_ptr<WaylandDrag> WaylandDrag::make() {
     const char* driver = SDL_GetCurrentVideoDriver();
     if (!driver || std::strcmp(driver, "wayland") != 0)
         return nullptr;
     auto* display = static_cast<wl_display*>(SDL_GetPointerProperty(SDL_GetGlobalProperties(), SDL_PROP_GLOBAL_VIDEO_WAYLAND_WL_DISPLAY_POINTER, nullptr));
+    return make(display, false);
+}
+
+std::unique_ptr<WaylandDrag> WaylandDrag::make(wl_display* display, bool beforeSdl) {
     if (!display)
         return nullptr;
     auto d = std::make_unique<Impl>();
     d->display = display;
     d->queue = wl_display_create_queue(display);
     d->wrapped = static_cast<wl_display*>(wl_proxy_create_wrapper(display));
+    if (!d->queue || !d->wrapped)
+        return nullptr;
     wl_proxy_set_queue(reinterpret_cast<wl_proxy*>(d->wrapped), d->queue);
     d->registry = wl_display_get_registry(d->wrapped);
+    if (!d->registry)
+        return nullptr;
     wl_registry_add_listener(d->registry, &registryListener, d.get());
-    wl_display_roundtrip_queue(display, d->queue);          // the globals
-    if (!d->seat || !d->manager)
+    if (wl_display_roundtrip_queue(display, d->queue) < 0 || !d->seat || !d->manager)
+        return nullptr;
+    // KWin versions that pick a single data device use the first one.
+    // Mutter replaces the active device on a new binding, so bind after SDL there.
+    if (beforeSdl && !d->kwin)
         return nullptr;
     wl_seat_add_listener(d->seat, &seatListener, d.get());
     d->device = wl_data_device_manager_get_data_device(d->manager, d->seat);
+    if (!d->device)
+        return nullptr;
     wl_data_device_add_listener(d->device, &deviceListener, d.get());
-    wl_display_roundtrip_queue(display, d->queue);          // the seat's capabilities: its pointer
+    if (wl_display_roundtrip_queue(display, d->queue) < 0)
+        return nullptr;
     return std::unique_ptr<WaylandDrag>(new WaylandDrag(std::move(d)));
 }
 

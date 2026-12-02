@@ -16,11 +16,13 @@
 #include <deque>
 #include <memory>
 
+struct wl_display;
+
 namespace glw::platform::sdl {
 
 class WaylandDrag {
 public:
-    // None when SDL's video is not Wayland's (or the compositor has no drag-and-drop).
+    static std::unique_ptr<WaylandDrag> prepare();
     static std::unique_ptr<WaylandDrag> make();
     ~WaylandDrag();
     WaylandDrag(const WaylandDrag&) = delete;
@@ -36,6 +38,7 @@ public:
     struct Impl;
 
 private:
+    static std::unique_ptr<WaylandDrag> make(wl_display* display, bool beforeSdl);
     explicit WaylandDrag(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };

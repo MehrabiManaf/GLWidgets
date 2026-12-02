@@ -945,8 +945,6 @@ void DockTabs::finishPageDrop() {
 }
 
 void DockTabs::land(std::optional<Rect> from, bool wholeStack, PreviousLayout previous) {
-    previous.tab = area()->inRoot(*this, previous.tab);
-    previous.window = area()->inRoot(*this, previous.window);
     previous_ = std::move(previous);
     arrive(wholeStack ? *this : *entries_[active_].content, false, from);
 }
@@ -1082,10 +1080,10 @@ std::optional<Arrival> DockTabs::tabArrival(std::size_t index) const {
     auto motion = arrivalTarget_ == this ? arrivalFor(*this) : arrivalFor(*entries_[index].content);
     if (!motion || !motion->stages || !motion->stages->tab)
         return std::nullopt;
+    motion->from = previous_.tab;
     if (!usesLocalLanding(motion->landing)) {
         if (motion->landing != LandingMotion::Cascade)
             motion->landing = LandingMotion::Glide;
-        motion->from = previous_.tab;
         if (!motion->from) {
             const Widget& tab = *bar_->children()[index];
             const Size size = tab.size();
@@ -1815,9 +1813,10 @@ void DockArea::toggleFloating(std::string_view id) {
             DockArea* to = homeFor();
             if (!to || !to->root())
                 return;
-            const auto was = screenRect(*tabs);
-            auto previous = previousLayout(*tabs, *tabs->indexOf(id));
-            const auto contentWas = screenRect(*tabs->panelContent(*tabs->indexOf(id)));
+            const auto index = *tabs->indexOf(id);
+            const auto was = landingRect(*tabs, to->root());
+            auto previous = previousLayout(*tabs, index, to->root());
+            const auto contentWas = landingRect(*tabs->panelContent(index), to->root());
             from->beginReflow(tabs->style().landing);
             if (to != from)
                 to->beginReflow(tabs->style().landing);
@@ -1825,7 +1824,7 @@ void DockArea::toggleFloating(std::string_view id) {
             prune(*tabs);
             DockTabs& landed = to->placeBack(std::move(panel));
             const bool whole = landed.count() == 1;
-            landed.land(inRoot(landed, whole ? was : contentWas), whole, std::move(previous));
+            landed.land(whole ? was : contentWas, whole, std::move(previous));
             from->closeIfEmpty();
             h->raiseWindow(*to->root());
             return;
@@ -1850,10 +1849,11 @@ void DockArea::movePanels(const std::vector<std::string>& ids, const std::string
         return;
     DockTabs* source = tabsOf(shown);
     const bool docking = source && (source != &target || (side != DockSide::Center && source->count() > ids.size()));
-    const auto was = docking ? screenRect(*source) : std::nullopt;
-    auto previous = docking ? previousLayout(*source, *source->indexOf(shown)) : DockTabs::PreviousLayout{};
+    const UiRoot* destination = target.root();
+    const auto was = docking ? landingRect(*source, destination) : std::nullopt;
+    auto previous = docking ? previousLayout(*source, *source->indexOf(shown), destination) : DockTabs::PreviousLayout{};
     previous.localDrop = localDrop;
-    const auto contentWas = docking ? screenRect(*source->panelContent(*source->indexOf(shown))) : std::nullopt;
+    const auto contentWas = docking ? landingRect(*source->panelContent(*source->indexOf(shown)), destination) : std::nullopt;
     if (docking) {
         DockArea* from = source->area();
         from->beginReflow(source->style().landing);
@@ -1869,7 +1869,7 @@ void DockArea::movePanels(const std::vector<std::string>& ids, const std::string
         stack->setActive(*stack->indexOf(shown));
         if (docking) {
             const bool whole = stack->count() == ids.size();
-            stack->land(inRoot(*stack, whole ? was : contentWas), whole, std::move(previous));
+            stack->land(whole ? was : contentWas, whole, std::move(previous));
         }
     }
 }
@@ -1988,26 +1988,25 @@ bool DockArea::reorderTo(Point point) {
     return true;
 }
 
-DockTabs::PreviousLayout DockArea::previousLayout(const DockTabs& stack, std::size_t index) const {
+DockTabs::PreviousLayout DockArea::previousLayout(const DockTabs& stack, std::size_t index, const UiRoot* destination) const {
     DockTabs::PreviousLayout previous;
     const auto* ui = stack.context();
-    const DockingHost* h = group_->host;
     const UiRoot* r = stack.root();
-    if (!h || !h->placesWindows() || !r || !ui || ui->theme.dock.landing.count() <= 0 ||
+    if (!r || !destination || !ui || ui->theme.dock.landing.count() <= 0 ||
         !ui->scheduler || !ui->scheduler->animationsEnabled())
         return previous;
     if (index < stack.bar_->children().size())
-        previous.tab = screenRect(*stack.bar_->children()[index]);
+        previous.tab = landingRect(*stack.bar_->children()[index], destination);
 
     const Size window = r->size();
     const Widget& page = *stack.panelContent(index);
-    if (!stack.area()->floating() || !ui->theme.reliefBricks ||
+    if (!ui->theme.reliefBricks ||
         ui->theme.dock.transition != DockTransition::Standard || window.width <= 0 || window.height <= 0 ||
         !page.visibleInTree())
         return previous;
-    const Point first = h->toScreen(*r, {});
-    const Point last = h->toScreen(*r, {window.width, window.height});
-    previous.window = Rect{first.x, first.y, last.x - first.x, last.y - first.y};
+    previous.window = landingRect({0, 0, window.width, window.height}, r, destination);
+    if (!previous.window)
+        return previous;
 
     const auto remember = [&](auto& visit, const Widget& widget) -> void {
         if (!widget.visible()) return;
@@ -2023,30 +2022,29 @@ DockTabs::PreviousLayout DockArea::previousLayout(const DockTabs& stack, std::si
     return previous;
 }
 
-std::optional<Rect> DockArea::screenRect(const Widget& widget) const {
-    const DockingHost* h = group_->host;
-    const UiRoot* r = widget.root();
-    if (!h || !h->placesWindows() || !r)
-        return std::nullopt;
+std::optional<Rect> DockArea::landingRect(const Widget& widget, const UiRoot* destination) const {
     const Size size = widget.size();
-    const Rect box = widget.transformToRoot().map(Rect{0, 0, size.width, size.height});
-    const Point first = h->toScreen(*r, {box.left(), box.top()});
-    const Point last = h->toScreen(*r, {box.right(), box.bottom()});
-    return Rect{first.x, first.y, last.x - first.x, last.y - first.y};
+    return landingRect(widget.transformToRoot().map(Rect{0, 0, size.width, size.height}), widget.root(), destination);
 }
 
-std::optional<Rect> DockArea::inRoot(const Widget& widget, std::optional<Rect> screen) const {
-    const DockingHost* h = group_->host;
-    const UiRoot* r = widget.root();
-    if (!screen || screen->empty() || !h || !r)
+std::optional<Rect> DockArea::landingRect(Rect local, const UiRoot* source, const UiRoot* destination) const {
+    if (!source || !destination || local.empty())
         return std::nullopt;
-    const Point origin = h->toScreen(*r, {});
+    if (source == destination)
+        return local;
+    const DockingHost* h = group_->host;
+    if (!h || !h->placesWindows())
+        return std::nullopt;
+    const Point first = h->toScreen(*source, {local.left(), local.top()});
+    const Point last = h->toScreen(*source, {local.right(), local.bottom()});
+    const Point origin = h->toScreen(*destination, {});
     constexpr float span = 256;
-    const Point extent = h->toScreen(*r, {span, span}) - origin;
-    if (extent.x <= 0 || extent.y <= 0) return std::nullopt;
+    const Point extent = h->toScreen(*destination, {span, span}) - origin;
+    if (extent.x <= 0 || extent.y <= 0)
+        return std::nullopt;
     const float sx = span / extent.x, sy = span / extent.y;
-    return Rect{(screen->x - origin.x) * sx, (screen->y - origin.y) * sy,
-                screen->width * sx, screen->height * sy};
+    return Rect{(first.x - origin.x) * sx, (first.y - origin.y) * sy,
+                (last.x - first.x) * sx, (last.y - first.y) * sy};
 }
 
 DockArea* DockArea::floatPanel(const std::string& id, Point position, Size size, bool focus) {
@@ -2502,8 +2500,20 @@ void DockArea::tearOff(Point point) {
     });
 }
 
-void DockArea::dragTo(Point point) {
-    if (!drag_ || drag_->tearing)
+bool DockArea::startSystemDrag() {
+    DockingHost* h = host();
+    UiRoot* r = root();
+    if (!h || !r || h->placesWindows())
+        return false;
+    if (!h->startSystemDrag(*r, {.moved = [this](const UiRoot* over, Point at) { systemDragMoved(over, at); },
+                                 .ended = [this](const UiRoot* over, Point at) { systemDragEnded(over, at); }}))
+        return false;
+    drag_->system = true;
+    return true;
+}
+
+void DockArea::dragTo(Point point, bool allowSystemDrag) {
+    if (!drag_ || drag_->tearing || drag_->system)
         return;
     drag_->target = nullptr;
     drag_->share = 0.5f;
@@ -2522,6 +2532,11 @@ void DockArea::dragTo(Point point) {
     DockingHost* h = host();
     const UiRoot* over = r;
     Point at = point;
+    // Start a compositor drag while the press is still in the floating window.
+    if (allowSystemDrag && floating_ && panelCount() == drag_->ids.size() && startSystemDrag()) {
+        if (shown) shown->clearDrop();
+        return;
+    }
     if (h && drag_->window) {
         // a window following the mouse: what is under it
         const Point mouse = h->mouseOnScreen();
@@ -2544,18 +2559,10 @@ void DockArea::dragTo(Point point) {
     }
     // in its window only: out of it, it would float in a window the system places; or, where the system carries drags
     // between windows (Wayland), the system's from then on, to another window of the application
-    if (drag_->system)
-        return;
     drag_->outOfWindow = !Rect{0, 0, r->size().width, r->size().height}.contains(point);
-    if (drag_->outOfWindow && h && !h->placesWindows()) {
-        DockArea* self = this;
-        if (h->startSystemDrag(*r, {.moved = [self](const UiRoot* window, Point p) { self->systemDragMoved(window, p); },
-                                    .ended = [self](const UiRoot* window, Point p) { self->systemDragEnded(window, p); }})) {
-            drag_->system = true;
-            if (shown)
-                shown->clearDrop();
-            return;
-        }
+    if (allowSystemDrag && drag_->outOfWindow && startSystemDrag()) {
+        if (shown) shown->clearDrop();
+        return;
     }
     showDrop(over, at, shown);
 }
@@ -2747,7 +2754,7 @@ void DockArea::endDrag(Point point, bool drop) {
         return;
     if (drag_->system)
         return;             // (the system's: it ends as it tells)
-    dragTo(point);
+    dragTo(point, false);
     const Drag done = *drag_;
     drag_.reset();
     if (done.shownArea)
