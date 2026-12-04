@@ -73,6 +73,9 @@ public:
     void setTabId(std::size_t index, std::string id) { tabs_[index].id = std::move(id); }
     Widget* content(std::size_t index) const { return tabs_[index].content; }
     bool closable(std::size_t index) const { return tabs_[index].closable; }
+    // Fixed workspaces keep their tabs in order and outside tab transfers between windows.
+    void setTabsMovable(bool movable) { tabsMovable_ = movable; }
+    bool tabsMovable() const { return tabsMovable_; }
     const MajorTabStyle& style() const;
 
     void setOnActiveChanged(std::function<void(MajorTabs&, std::size_t)> handler) { onActiveChanged_ = std::move(handler); }
@@ -100,6 +103,7 @@ private:
     std::vector<MenuItem> applicationMenus_;
     std::vector<Tab> tabs_;
     std::size_t active_ = 0;
+    bool tabsMovable_ = true;
     MajorTabStrip* strip_ = nullptr;
     std::function<void(MajorTabs&, std::size_t)> onActiveChanged_;
     std::function<void(MajorTabs&)> onNewTab_;

@@ -33,7 +33,7 @@ DockingHost* dockingOf(const Widget& widget) {
 MajorTabStrip* stripAt(const UiRoot& root, Point point) {
     for (Widget* w = root.widgetAt(point); w; w = w->parent()) {
         if (auto* strip = dynamic_cast<MajorTabStrip*>(w))
-            return strip->tabs() ? strip : nullptr;
+            return strip->tabs() && strip->tabs()->tabsMovable() ? strip : nullptr;
     }
     return nullptr;
 }
@@ -126,7 +126,7 @@ protected:
                 return;
             const Point at = mapToRoot(event.position);
             const Point moved = at - pressPoint_;
-            if (!dragging_ && std::hypot(moved.x, moved.y) > dragThreshold) {
+            if (!dragging_ && strip_.tabs() && strip_.tabs()->tabsMovable() && std::hypot(moved.x, moved.y) > dragThreshold) {
                 dragging_ = true;
                 strip_.beginDrag(index_);
             }
@@ -399,7 +399,7 @@ void MajorTabStrip::onMouse(MouseEvent& event) {
     auto* host = dockingOf(*this);
     auto* window = root();
     if (!window || !host || host->placesWindows() || !host->supportsSystemDrag() ||
-        !tabs_ || tabs_->count() == 0 || systemDragHost_)
+        !tabs_ || !tabs_->tabsMovable() || tabs_->count() == 0 || systemDragHost_)
         return;
     const Point at = mapToRoot(event.position);
     if (event.type == MouseEventType::Press && event.button == platform::MouseButton::Left) {
@@ -512,7 +512,7 @@ std::pair<std::size_t, float> MajorTabStrip::slotAt(Point point) const {
 void MajorTabStrip::systemMoved() {
     UiRoot* r = root();
     DockingHost* host = dockingOf(*this);
-    if (!r || !host || !host->placesWindows() || !tabs_ || tabs_->count() == 0 || dragging_)
+    if (!r || !host || !host->placesWindows() || !tabs_ || !tabs_->tabsMovable() || tabs_->count() == 0 || dragging_)
         return;
     if (!std::exchange(systemMoving_, true))
         host->setWindowOpacity(*r, draggedOpacity);     // seen through: the strip under it shows
