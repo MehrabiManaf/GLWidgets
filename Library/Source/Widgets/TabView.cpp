@@ -36,7 +36,6 @@ public:
     }
 
     bool active = false, hot = false, pressed = false, closeHot = false;
-    bool focused = false;       // the bar has the focus, and this is the tab shown
 
     // Its title's color, as it is now.
     void showState() {
@@ -63,11 +62,6 @@ protected:
         tabs::paintTab(context, s, size(), active, {.hovered = hot, .pressed = pressed && hot});
         if (closable_ && (hot || active))
             tabs::paintClose(context, s, closeRect(), closeHot);
-        if (focused) {
-            const float top = tabs::selectedTabTop;
-            context.painter.strokeRoundedRect(Rect{2, top + 2, size().width - 4, size().height - top - 4}, 3, 1.5f,
-                                              context.ui.theme.button.focusRing);
-        }
     }
 
 private:
@@ -100,7 +94,6 @@ public:
             f.active = view_.current_ == i;
             f.hot = hot_ == i;
             f.pressed = pressed_ == i;
-            f.focused = f.active && hasFocus();
             f.showState();
         }
         invalidatePaint();
@@ -224,7 +217,6 @@ protected:
             hover({-1e9f, -1e9f});
     }
 
-    void onFocusChanged(bool) override { restore(); }
 
     void onKey(KeyEvent& event) override {
         if (!event.pressed || event.modifiers != platform::KeyModifiers::None || view_.tabs_.empty())
