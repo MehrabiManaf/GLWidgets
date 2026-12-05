@@ -9,6 +9,7 @@
 
 #include <GLWidgets/Widgets/CheckBox.hpp>
 #include <GLWidgets/Widgets/Label.hpp>
+#include <GLWidgets/Widgets/Layout.hpp>
 #include <GLWidgets/Widgets/LineEdit.hpp>
 #include <GLWidgets/Widgets/ListView.hpp>
 #include <GLWidgets/Widgets/TableView.hpp>
@@ -274,6 +275,40 @@ TEST(aTableCellIsEditedInWhateverWidgetItsDelegateMakes) {
     type(p.root, "Zed");
     p.table->sortBy(0);
     CHECK(!p.table->editing() && p.people->names[0] == "Sara");
+}
+
+TEST(aTableMayBeRemovedByTheClickThatCommitsAnEdit) {
+    class RemoveOnPress final : public Widget {
+    public:
+        explicit RemoveOnPress(std::function<void()> remove) : remove_(std::move(remove)) { setFocusable(true); }
+    private:
+        void onMouse(MouseEvent& event) override {
+            if (event.type != MouseEventType::Press) return;
+            remove_();
+            event.handled = true;
+        }
+        std::function<void()> remove_;
+    };
+
+    auto people = std::make_shared<People>();
+    UiRoot root{tests::testContext()};
+    auto body = std::make_unique<Widget>();
+    body->setLayout(std::make_unique<StackLayout>(Orientation::Vertical));
+    auto& table = body->add(std::make_unique<TableView>());
+    table.setModel(people);
+    table.setDelegate(std::make_unique<PeopleDelegate>(*people));
+    auto& other = body->add(std::make_unique<RemoveOnPress>([panel = body.get(), &table] {
+        panel->removeChild(table);
+    }));
+    other.setMinimumSize({60, 30});
+    root.setSize({600, 350});
+    root.setContent(std::move(body));
+    root.layout();
+    CHECK(table.edit(0, 0));
+    type(root, "Parisa");
+    click(root, other.mapToRoot({10, 10}));
+    CHECK(people->names.front() == "Parisa");
+    CHECK(root.content()->children().size() == 1);
 }
 
 namespace {

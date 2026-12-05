@@ -43,6 +43,7 @@ private:
     Frame* frame_ = nullptr;
     Widget* editor_ = nullptr;
     std::function<void()> commit_;
+    std::shared_ptr<int> lifetime_ = std::make_shared<int>(0);
 };
 
 } // namespace glw

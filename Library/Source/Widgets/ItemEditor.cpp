@@ -115,7 +115,10 @@ void ItemEditor::end() {
     if (hadFocus)
         view_.focus();
     Widget* view = &view_;
-    const auto remove = [view, frame] { view->removeChild(*frame); };
+    // Losing focus can commit the edit before the click removes the whole view.
+    const auto remove = [view, frame, lifetime = std::weak_ptr(lifetime_)] {
+        if (!lifetime.expired()) view->removeChild(*frame);
+    };
     if (UiRoot* root = view_.root())
         root->defer(remove);
     else
