@@ -8,6 +8,7 @@
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace glw {
@@ -20,7 +21,8 @@ constexpr float wheelStep = 48;     // dips a step of the wheel scrolls: three l
 
 ScrollArea::ScrollArea() : ScrollArea(Props{}) {}
 
-ScrollArea::ScrollArea(Props props) : horizontal_(props.horizontal), vertical_(props.vertical), style_(std::move(props.style)) {
+ScrollArea::ScrollArea(Props props) : horizontal_(props.horizontal), vertical_(props.vertical), style_(std::move(props.style)),
+                                     fitViewport_(props.fitViewport) {
     setClipsChildren(true);
 }
 
@@ -49,15 +51,37 @@ const ScrollBarStyle& ScrollArea::style() const {
 
 // ---- layout ----
 
-Size ScrollArea::measureContent(Size available) {
-    if (!content_)
-        return {};
+Size ScrollArea::contentExtent(Size viewport) {
     const Insets m = content_->margin();
-    const Size space{horizontal_ != ScrollBarPolicy::Never ? unbounded : std::max(0.0f, available.width - m.horizontal()),
-                     vertical_ != ScrollBarPolicy::Never ? unbounded : std::max(0.0f, available.height - m.vertical())};
-    const Size s = content_->measure(space);
+    const bool fitWidth = fitViewport_ && horizontal_ != ScrollBarPolicy::Never && std::isfinite(viewport.width);
+    const bool fitHeight = fitViewport_ && vertical_ != ScrollBarPolicy::Never && std::isfinite(viewport.height);
+    Size space{horizontal_ == ScrollBarPolicy::Never || fitWidth ? std::max(0.0f, viewport.width - m.horizontal()) : unbounded,
+               vertical_ == ScrollBarPolicy::Never || fitHeight ? std::max(0.0f, viewport.height - m.vertical()) : unbounded};
+    auto wanted = content_->measure(space);
+    if (fitWidth) {
+        const auto minimum = content_->minimumLayoutSize().width;
+        if (minimum > space.width) {
+            space.width = minimum;
+            wanted = content_->measure(space);
+        }
+    }
+    if (fitHeight) {
+        const auto minimum = content_->minimumLayoutSize().height;
+        if (minimum > space.height) {
+            space.height = minimum;
+            wanted = content_->measure(space);
+        }
+    }
+    if (fitWidth) wanted.width = space.width;
+    if (fitHeight) wanted.height = space.height;
+    return {wanted.width + m.horizontal(), wanted.height + m.vertical()};
+}
+
+Size ScrollArea::measureContent(Size available) {
+    if (!content_) return {};
+    const auto wanted = contentExtent(available);
     // as much as there is room for: the rest is scrolled to
-    return {std::min(s.width + m.horizontal(), available.width), std::min(s.height + m.vertical(), available.height)};
+    return {std::min(wanted.width, available.width), std::min(wanted.height, available.height)};
 }
 
 void ScrollArea::arrangeContent(const Rect& area) {
@@ -66,7 +90,6 @@ void ScrollArea::arrangeContent(const Rect& area) {
         return;
     const float bar = style().width;
     const bool rtl = rightToLeft();
-    const Insets m = content_->margin();
     Size wanted;
     // a bar takes room, which may make the other one needed: decided again until it holds
     showVertical_ = vertical_ == ScrollBarPolicy::Always;
@@ -80,9 +103,7 @@ void ScrollArea::arrangeContent(const Rect& area) {
         }
         if (showHorizontal_)
             viewport_.height = std::max(0.0f, viewport_.height - bar);
-        const Size s = content_->measure({horizontal_ != ScrollBarPolicy::Never ? unbounded : std::max(0.0f, viewport_.width - m.horizontal()),
-                                          vertical_ != ScrollBarPolicy::Never ? unbounded : std::max(0.0f, viewport_.height - m.vertical())});
-        wanted = {s.width + m.horizontal(), s.height + m.vertical()};
+        wanted = contentExtent(viewport_.size());
         if (vertical_ == ScrollBarPolicy::Auto && !showVertical_ && wanted.height > viewport_.height + 0.5f)
             showVertical_ = true;
         else if (horizontal_ == ScrollBarPolicy::Auto && !showHorizontal_ && wanted.width > viewport_.width + 0.5f)

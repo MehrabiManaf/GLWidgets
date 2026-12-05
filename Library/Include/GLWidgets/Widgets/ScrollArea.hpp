@@ -32,6 +32,7 @@ public:
         ScrollBarPolicy horizontal = ScrollBarPolicy::Never;
         ScrollBarPolicy vertical = ScrollBarPolicy::Auto;
         std::optional<ScrollBarStyle> style;            // none: the theme's
+        bool fitViewport = false;          // fit available space; scrolling starts at the content's minimum
     };
 
     ScrollArea();
@@ -70,11 +71,13 @@ private:
     void placeContent();
     void show(Point offset);                            // the offset shown: clamped, the content moved
     Point going() const;                                // where it is going
+    Size contentExtent(Size viewport);
 
     Widget* content_ = nullptr;
     ScrollBarPolicy horizontal_ = ScrollBarPolicy::Never;
     ScrollBarPolicy vertical_ = ScrollBarPolicy::Auto;
     std::optional<ScrollBarStyle> style_;
+    bool fitViewport_ = false;
 
     Point offset_;
     Rect viewport_;
