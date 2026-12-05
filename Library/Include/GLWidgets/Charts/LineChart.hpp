@@ -205,6 +205,10 @@ public:
     ChartPoint valueAt(Point at) const;
     Point pointOf(ChartPoint value) const;
 
+    void setOnPointClicked(std::function<void(const LineSeries&, ChartPoint)> handler) { onPointClicked_ = std::move(handler); }
+    // Only user pan, zoom and reset gestures report a new view.
+    void setOnViewChanged(std::function<void(ChartRange, ChartRange)> handler) { onViewChanged_ = std::move(handler); }
+
 protected:
     void paint(PaintContext& context) override;
     void onMouse(MouseEvent& event) override;
@@ -281,6 +285,11 @@ private:
     Point dragTo_;
     ChartRange dragX_, dragY_;
     bool dragFollowing_ = false;
+    bool clickCandidate_ = false;
+    void clickPoint(Point at) const;
+    void reportViewChange() const;
+    std::function<void(const LineSeries&, ChartPoint)> onPointClicked_;
+    std::function<void(ChartRange, ChartRange)> onViewChanged_;
     std::vector<Point> points_;         // scratch: a series as it is drawn
     std::vector<Rect> spans_;           // ... its columns' strokes, from their lowest to their highest
     std::vector<Point> lower_;          // ... an area's lower edge

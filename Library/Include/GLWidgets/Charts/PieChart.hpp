@@ -38,6 +38,7 @@ struct PieSlice {
     double value = 0;                   // less than 0: as 0
     std::optional<Color> color;         // none: the style's, in turn (at the top), its parent's shade (in a ring further out)
     std::vector<PieSlice> children;     // its parts: in the next ring out, within its angle (it is as large as all of them)
+    std::string id;                     // optional identity within its group, independent of the visible label
 
     // Its value, or its parts' together.
     double total() const;
@@ -82,6 +83,7 @@ public:
     void setFormatter(std::function<std::string(double)> format);
     // A slice without parts clicked (one with parts is zoomed into): its path, the places of the slices on the way to it.
     void setOnSliceClicked(std::function<void(std::span<const std::size_t> path)> handler) { onSliceClicked_ = std::move(handler); }
+    void setOnDrillChanged(std::function<void(std::span<const std::size_t> path)> handler) { onDrillChanged_ = std::move(handler); }
 
     // The slice that is the whole, as its path from the top (empty: the top).
     void setFocus(std::vector<std::size_t> path);
@@ -156,6 +158,8 @@ private:
     std::optional<Point> mouse_;
     std::function<std::string(double)> format_;
     std::function<void(std::span<const std::size_t>)> onSliceClicked_;
+    std::function<void(std::span<const std::size_t>)> onDrillChanged_;
+    bool zoomOutFromInput();
     Point center_;
     float radius_ = 0;
     float inner_ = 0;

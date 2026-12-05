@@ -967,6 +967,41 @@ void LineChart::paintHover(PaintContext& context, std::optional<double> shared) 
 
 // ---- the mouse ----
 
+void LineChart::clickPoint(Point at) const {
+    if (!onPointClicked_ || !plot_.contains(at) || plot_.width <= 0 || plot_.height <= 0) return;
+    const auto low = valueAt({at.x - dragThreshold, at.y}).x;
+    const auto high = valueAt({at.x + dragThreshold, at.y}).x;
+    const LineSeries* hit = nullptr;
+    ChartPoint clicked;
+    float distance = dragThreshold * dragThreshold;
+    for (const auto& series : series_) {
+        if (!series->visible_ || series->props_.stacked) continue;
+        const auto& data = series->data_;
+        const bool second = onSecond(*series);
+        const auto begin = data.sorted() ? data.lowerBound(low) : 0;
+        for (std::size_t i = begin; i < data.size(); ++i) {
+            const auto point = data.at(i);
+            if (data.sorted() && point.x > high) break;
+            if (point.x < low || point.x > high || !std::isfinite(point.y)) continue;
+            const auto delta = pointOn(point, second) - at;
+            const float squared = delta.x * delta.x + delta.y * delta.y;
+            if (squared <= distance) {
+                distance = squared;
+                hit = series.get();
+                clicked = point;
+            }
+        }
+    }
+    if (hit) onPointClicked_(*hit, clicked);
+}
+
+void LineChart::reportViewChange() const {
+    if (onViewChanged_) {
+        const auto x = fitX();
+        onViewChanged_(x, fromView(fitY(x)));
+    }
+}
+
 void LineChart::zoomX(double factor, double anchor) {
     const ChartRange t = targetXView();
     if (xMode_ == XMode::Window) {
@@ -1024,6 +1059,7 @@ void LineChart::onMouse(MouseEvent& event) {
             zoomX(std::pow(zoomStep, delta.y), valueAt(at).x);
         }
         event.handled = true;
+        reportViewChange();
         return;
     }
     case MouseEventType::Press:
@@ -1032,8 +1068,10 @@ void LineChart::onMouse(MouseEvent& event) {
         if (event.button == platform::MouseButton::Left) {
             if (event.clicks == 2) {
                 resetView();
+                reportViewChange();
             } else {
                 drag_ = Drag::Pan;
+                clickCandidate_ = bool(onPointClicked_);
                 dragFrom_ = at;
                 dragX_ = xView();
                 dragY_ = shownY();
@@ -1042,6 +1080,7 @@ void LineChart::onMouse(MouseEvent& event) {
             event.handled = true;
         } else if (event.button == platform::MouseButton::Right) {
             drag_ = Drag::Box;
+            clickCandidate_ = false;
             dragFrom_ = dragTo_ = at;
             event.handled = true;
         }
@@ -1050,6 +1089,8 @@ void LineChart::onMouse(MouseEvent& event) {
         mouse_ = at;
         // where it is along x, for the charts that share its crosshair
         shareCursor(drag_ == Drag::None && plot_.contains(at) ? std::optional(valueAt(at).x) : std::nullopt);
+        if (clickCandidate_ && std::hypot(at.x - dragFrom_.x, at.y - dragFrom_.y) < dragThreshold) return;
+        clickCandidate_ = false;
         if (drag_ == Drag::Pan && plot_.width > 0 && plot_.height > 0) {
             const double dx = (at.x - dragFrom_.x) / plot_.width * dragX_.span();
             if (dx != 0 || xMode_ == XMode::Manual) {
@@ -1067,7 +1108,10 @@ void LineChart::onMouse(MouseEvent& event) {
         }
         invalidatePaint();
         return;
-    case MouseEventType::Release:
+    case MouseEventType::Release: {
+        const bool wasDragging = drag_ != Drag::None;
+        const bool clicked = clickCandidate_ && std::hypot(at.x - dragFrom_.x, at.y - dragFrom_.y) < dragThreshold;
+        clickCandidate_ = false;
         if (drag_ == Drag::Pan) {
             // a live chart dragged back to its newest data follows it again
             if ((dragFollowing_ || props_.window > 0) && xMode_ == XMode::Manual && userX_.high >= newestX() - userX_.span() * 0.02) {
@@ -1087,7 +1131,10 @@ void LineChart::onMouse(MouseEvent& event) {
         drag_ = Drag::None;
         invalidatePaint();
         event.handled = true;
+        if (clicked) clickPoint(at);
+        else if (wasDragging) reportViewChange();
         return;
+    }
     }
 }
 

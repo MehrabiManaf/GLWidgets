@@ -25,6 +25,7 @@ constexpr const char* othersPart = "\x1e";              // the others' slice in 
 
 // What a slice is called in a key: its label, or its place when it has none.
 std::string part(const PieSlice& slice, std::size_t index) {
+    if (!slice.id.empty()) return "\x1d" + slice.id;
     return slice.label.source.empty() ? "#" + std::to_string(index) : slice.label.source;
 }
 
@@ -202,13 +203,22 @@ void PieChart::eased() {
 
 void PieChart::setSlices(std::vector<PieSlice> slices) {
     snapshot();
-    slices_ = std::move(slices);
-    // as far down the focus as the new slices go
+    const auto* old = &slices_;
+    const auto* next = &slices;
     std::size_t valid = 0;
-    for (const std::vector<PieSlice>* parts = &slices_; valid < focus_.size() && focus_[valid] < parts->size() &&
-                                                         !(*parts)[focus_[valid]].children.empty();
-         ++valid)
-        parts = &(*parts)[focus_[valid]].children;
+    for (auto& index : focus_) {
+        const auto& id = (*old)[index].id;
+        old = &(*old)[index].children;
+        if (!id.empty()) {
+            const auto found = std::ranges::find(*next, id, &PieSlice::id);
+            if (found == next->end()) break;
+            index = static_cast<std::size_t>(found - next->begin());
+        }
+        if (index >= next->size() || (*next)[index].children.empty()) break;
+        next = &(*next)[index].children;
+        ++valid;
+    }
+    slices_ = std::move(slices);
     focus_.resize(valid);
     eased();
 }
@@ -343,6 +353,12 @@ bool PieChart::zoomOut() {
     std::vector<std::size_t> up = focus_;
     up.pop_back();
     setFocus(std::move(up));
+    return true;
+}
+
+bool PieChart::zoomOutFromInput() {
+    if (!zoomOut()) return false;
+    if (onDrillChanged_) onDrillChanged_(focus_);
     return true;
 }
 
@@ -556,7 +572,7 @@ void PieChart::onMouse(MouseEvent& event) {
     case MouseEventType::Press: {
         focus();
         if (event.button == platform::MouseButton::Right || event.button == platform::MouseButton::Back) {
-            event.handled = zoomOut();
+            event.handled = zoomOutFromInput();
             return;
         }
         if (event.button != platform::MouseButton::Left)
@@ -564,14 +580,15 @@ void PieChart::onMouse(MouseEvent& event) {
         const Point d = at - center_;
         if (std::sqrt(d.x * d.x + d.y * d.y) < inner_) {
             // the hole: back up
-            event.handled = zoomOut();
+            event.handled = zoomOutFromInput();
             return;
         }
         if (const auto path = nodeAt(at)) {
             const std::vector<PieSlice>* parts = partsOf(*path);
-            if (parts && !parts->empty())
+            if (parts && !parts->empty()) {
                 setFocus(*path);
-            else if (onSliceClicked_)
+                if (onDrillChanged_) onDrillChanged_(focus_);
+            } else if (onSliceClicked_)
                 onSliceClicked_(*path);
             event.handled = true;
         }
@@ -584,7 +601,7 @@ void PieChart::onMouse(MouseEvent& event) {
 }
 
 void PieChart::onKey(KeyEvent& event) {
-    if (event.pressed && (event.key == platform::Key::Backspace || event.key == platform::Key::Escape) && zoomOut())
+    if (event.pressed && (event.key == platform::Key::Backspace || event.key == platform::Key::Escape) && zoomOutFromInput())
         event.handled = true;
 }
 
