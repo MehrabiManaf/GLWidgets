@@ -39,6 +39,7 @@ struct PieSlice {
     std::optional<Color> color;         // none: the style's, in turn (at the top), its parent's shade (in a ring further out)
     std::vector<PieSlice> children;     // its parts: in the next ring out, within its angle (it is as large as all of them)
     std::string id;                     // optional identity within its group, independent of the visible label
+    std::optional<std::size_t> themeColorIndex; // preferred palette entry when no explicit color is set
 
     // Its value, or its parts' together.
     double total() const;

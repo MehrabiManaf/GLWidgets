@@ -73,6 +73,7 @@ public:
         bool stacked = false;           // on the chart's stack: on the series stacked before it, its area down to them
         bool secondAxis = false;        // on the second y axis, at the end side (not stacked)
         std::size_t capacity = 0;       // the newest kept, the oldest dropped as more come; 0: all
+        std::optional<std::size_t> themeColorIndex; // preferred palette entry when no explicit color is set
     };
 
     ~LineSeries();
@@ -87,6 +88,7 @@ public:
     void setName(LocalizedText name);
     const LocalizedText& name() const { return props_.name; }
     void setColor(std::optional<Color> color);
+    void setThemeColor(std::size_t index);
     // Its color: its own, or the chart's style's for its place.
     Color color() const;
     void setArea(bool area);
@@ -99,6 +101,7 @@ public:
 
 private:
     friend class LineChart;
+    Color colorAt(std::size_t index) const;
     LineSeries(LineChart& chart, Props props);
     void changed();
 

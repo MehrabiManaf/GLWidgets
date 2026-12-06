@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
 #pragma once
-// What every chart has: a title over it, a legend under that (an item for each series, slice or group, which a click
+// What every chart has: a title and a legend (an item for each series, slice or group, which a click
 // hides and shows again, eased), its colors and sizes from the theme (ChartStyle, Theme::chart: the series' colors from
 // the color scheme, its bars and tiles raised as the style's controls are), a tooltip by the mouse, and motion: new data,
 // a new view, a series hidden are eased to (the theme's motions, none in Plain), or shown at once when it is not
@@ -86,6 +86,15 @@ public:
 
     void setTitle(LocalizedText title);
     const LocalizedText& title() const { return title_; }
+    enum class TitleLocation { Top, Bottom };
+    enum class LegendLocation { Top, Bottom, Start, End };
+    // Start and End follow the reading direction on horizontal bands and mean top and bottom on a side legend.
+    void setTitlePlacement(TitleLocation location, Alignment alignment);
+    void setLegendPlacement(LegendLocation location, Alignment alignment);
+    TitleLocation titleLocation() const { return titleLocation_; }
+    LegendLocation legendLocation() const { return legendLocation_; }
+    Alignment titleAlignment() const { return titleAlignment_; }
+    Alignment legendAlignment() const { return legendAlignment_; }
     void setLegendVisible(bool visible);
     bool legendVisible() const { return legendVisible_; }
     // Eased to new data and to a new view (the theme's motions); at once when not. On by default.
@@ -303,7 +312,12 @@ protected:
     Size measureContent(Size available) override;
 
 private:
+    void paintLegend(PaintContext& context, Rect& area);
     LocalizedText title_;
+    TitleLocation titleLocation_ = TitleLocation::Top;
+    LegendLocation legendLocation_ = LegendLocation::Top;
+    Alignment titleAlignment_ = Alignment::Start;
+    Alignment legendAlignment_ = Alignment::Start;
     bool legendVisible_ = true;
     bool animated_ = true;
     std::optional<ChartStyle> style_;

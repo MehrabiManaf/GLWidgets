@@ -142,6 +142,8 @@ std::vector<PieChart::Item> PieChart::items(std::unordered_map<std::string, doub
             Color color;
             if (slice.color) {
                 color = *slice.color;
+            } else if (slice.themeColorIndex) {
+                color = seriesColor(*slice.themeColorIndex);
             } else if (depth == 0) {
                 color = seriesColor(i);
             } else {

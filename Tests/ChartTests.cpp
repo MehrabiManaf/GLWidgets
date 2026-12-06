@@ -88,6 +88,70 @@ struct Shown {
 
 } // namespace
 
+TEST(chartDecorationsMoveAndKeepLegendItemsClickable) {
+    class FramedChart final : public Chart {
+    public:
+        Rect plot;
+        std::optional<std::size_t> clicked;
+    private:
+        void paint(PaintContext& context) override { plot = paintFrame(context); }
+        std::vector<LegendItem> legendItems() const override {
+            return {{"A", Color{1, 0, 0}, true}, {"B", Color{0, 1, 0}, true}};
+        }
+        void legendItemClicked(std::size_t index) override { clicked = index; }
+        void onMouse(MouseEvent& event) override { legendMouse(event); }
+    };
+    Shown<FramedChart> c;
+    c.chart->setTitle("Sales");
+    c.paint();
+    CHECK(c.chart->plot.top() > 0 && near(c.chart->plot.bottom(), 400));
+
+    c.chart->setTitlePlacement(Chart::TitleLocation::Bottom, Alignment::Center);
+    c.chart->setLegendPlacement(Chart::LegendLocation::Bottom, Alignment::End);
+    c.paint();
+    CHECK(near(c.chart->plot.top(), 0) && c.chart->plot.bottom() < 400);
+    const Point bottomLegend{590, c.chart->plot.bottom() + 13};
+    c.button(platform::MouseButton::Left, true, bottomLegend);
+    c.button(platform::MouseButton::Left, false, bottomLegend);
+    CHECK(c.chart->clicked == 1u);
+
+    c.chart->setLegendPlacement(Chart::LegendLocation::End, Alignment::End);
+    c.paint();
+    CHECK(near(c.chart->plot.left(), 0) && c.chart->plot.right() < 600);
+    c.chart->clicked.reset();
+    const Point sideLegend{595, c.chart->plot.bottom() - 7};
+    c.button(platform::MouseButton::Left, true, sideLegend);
+    c.button(platform::MouseButton::Left, false, sideLegend);
+    CHECK(c.chart->clicked == 1u);
+
+    c.root.setLayoutDirection(LayoutDirection::RightToLeft);
+    c.paint();
+    CHECK(c.chart->plot.left() > 0 && near(c.chart->plot.right(), 600));
+}
+
+TEST(chartPaletteReferencesFollowStyleChanges) {
+    class PalettePie final : public PieChart {
+    public:
+        Color legendColor() const { return legendItems().front().color; }
+    };
+    Shown<LineChart> line;
+    auto& series = line.chart->addSeries({.themeColorIndex = 2});
+    Shown<PalettePie> pie;
+    pie.chart->setSlices({{.label = "Online", .value = 1, .themeColorIndex = 2}});
+    auto style = Theme::dark().chart;
+    style.series[2] = Color{0.18f, 0.25f, 0.62f};
+    line.chart->setStyle(style);
+    pie.chart->setStyle(style);
+    pie.paint();
+    CHECK(series.color() == style.series[2] && pie.chart->legendColor() == style.series[2]);
+
+    style.series[2] = Color{0.55f, 0.21f, 0.16f};
+    line.chart->setStyle(style);
+    pie.chart->setStyle(style);
+    pie.paint();
+    CHECK(series.color() == style.series[2] && pie.chart->legendColor() == style.series[2]);
+}
+
 // ---- axes ----
 
 TEST(ticksFallOnRoundValues) {

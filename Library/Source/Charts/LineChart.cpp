@@ -76,16 +76,27 @@ void LineSeries::setName(LocalizedText name) {
 
 void LineSeries::setColor(std::optional<Color> color) {
     props_.color = color;
+    props_.themeColorIndex.reset();
+    chart_.invalidatePaint();
+}
+
+void LineSeries::setThemeColor(std::size_t index) {
+    props_.color.reset();
+    props_.themeColorIndex = index;
     chart_.invalidatePaint();
 }
 
 Color LineSeries::color() const {
-    if (props_.color)
-        return *props_.color;
+    if (props_.color || props_.themeColorIndex)
+        return colorAt(0);
     std::size_t index = 0;
     for (; index < chart_.series_.size() && chart_.series_[index].get() != this; ++index) {
     }
-    return chart_.seriesColor(index);
+    return colorAt(index);
+}
+
+Color LineSeries::colorAt(std::size_t index) const {
+    return props_.color ? *props_.color : chart_.seriesColor(props_.themeColorIndex.value_or(index));
 }
 
 void LineSeries::setArea(bool area) {
@@ -177,6 +188,8 @@ void LineChart::removeArea(AreaSeries& area) {
 Color LineChart::colorOf(const LineSeries& series) const {
     if (series.props_.color)
         return *series.props_.color;
+    if (series.props_.themeColorIndex)
+        return seriesColor(*series.props_.themeColorIndex);
     for (std::size_t i = 0; i < series_.size(); ++i)
         if (series_[i].get() == &series)
             return seriesColor(i);
@@ -565,7 +578,7 @@ void LineChart::paintSeries(PaintContext& context, const LineSeries& series, std
         return;
     paint::Painter& p = context.painter;
     const ChartStyle& s = style();
-    Color color = series.props_.color ? *series.props_.color : seriesColor(index);
+    Color color = series.colorAt(index);
     color.a *= alpha;
     const float width = series.props_.width > 0 ? series.props_.width : s.lineWidth;
     const bool second = onSecond(series);
@@ -946,7 +959,7 @@ void LineChart::paintHover(PaintContext& context, std::optional<double> shared) 
         if (!i || std::abs(series.data_.x(*i) - *snapped) > tolerance)
             continue;
         const double y = series.data_.y(*i);
-        const Color color = series.props_.color ? *series.props_.color : seriesColor(index);
+        const Color color = series.colorAt(index);
         const Point dot = pointOn({series.data_.x(*i), y}, onSecond(series));
         if (plot_.inflated(2).contains(dot)) {
             p.fillCircle(dot, 4.5f, ring);
@@ -1160,7 +1173,7 @@ std::vector<Chart::LegendItem> LineChart::legendItems() const {
         const LineSeries& s = *series_[i];
         if (s.props_.name.source.empty())
             continue;
-        items.push_back({translate(s.props_.name), s.props_.color ? *s.props_.color : seriesColor(i), s.visible_});
+        items.push_back({translate(s.props_.name), s.colorAt(i), s.visible_});
         legendTargets_.emplace_back(false, i);
     }
     for (std::size_t i = 0; i < areas_.size(); ++i) {

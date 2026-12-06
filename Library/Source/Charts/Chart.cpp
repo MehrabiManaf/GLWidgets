@@ -23,6 +23,20 @@ constexpr float swatchSize = 10;
 constexpr float legendSpacing = 16;     // between its items
 constexpr float legendGap = 6;          // between a swatch and its text
 
+float alignedOffset(Alignment alignment, float available) {
+    available = std::max(0.0f, available);
+    if (alignment == Alignment::Center) return available / 2;
+    return alignment == Alignment::End ? available : 0.0f;
+}
+
+Rect takeBand(Rect& area, float height, bool bottom) {
+    height = std::min(height, area.height);
+    const Rect band{area.x, bottom ? area.bottom() - height : area.y, area.width, height};
+    if (!bottom) area.y += height;
+    area.height -= height;
+    return band;
+}
+
 } // namespace
 
 Chart::Chart() = default;
@@ -75,9 +89,25 @@ void Chart::setTitle(LocalizedText title) {
     }
 }
 
+void Chart::setTitlePlacement(TitleLocation location, Alignment alignment) {
+    if (titleLocation_ == location && titleAlignment_ == alignment) return;
+    titleLocation_ = location;
+    titleAlignment_ = alignment;
+    invalidatePaint();
+}
+
+void Chart::setLegendPlacement(LegendLocation location, Alignment alignment) {
+    if (legendLocation_ == location && legendAlignment_ == alignment) return;
+    legendLocation_ = location;
+    legendAlignment_ = alignment;
+    legendRects_.clear();
+    invalidatePaint();
+}
+
 void Chart::setLegendVisible(bool visible) {
     if (visible != legendVisible_) {
         legendVisible_ = visible;
+        legendRects_.clear();
         invalidatePaint();
     }
 }
@@ -181,28 +211,78 @@ Rect Chart::paintFrame(PaintContext& context) {
     if (s.background.a > 0)
         p.fillRect({0, 0, size().width, size().height}, s.background);
     Rect area = contentRect();
-    // the title, at the start of the top
     if (!title_.source.empty()) {
         const std::string title = translate(title_);
         const Size t = textSize(title, s.titleSize);
-        drawText(context, title, {rtl ? area.right() : area.x, area.y}, s.title, s.titleSize, {rtl ? 1.0f : 0.0f, 0});
-        area.y += t.height + 6;
-        area.height = std::max(0.0f, area.height - t.height - 6);
+        const bool bottom = titleLocation_ == TitleLocation::Bottom;
+        const Rect band = takeBand(area, t.height + 6, bottom);
+        if (!band.empty()) {
+            const float offset = alignedOffset(titleAlignment_, band.width - t.width);
+            const float x = rtl ? band.right() - offset - t.width : band.x + offset;
+            p.pushClip(band);
+            drawText(context, title, {x, band.y + (bottom ? 6.0f : 0.0f)}, s.title, s.titleSize);
+            p.popClip();
+        }
     }
-    // the legend under it: its items one after the other from the start side, in as many rows as they need
+    paintLegend(context, area);
+    return area;
+}
+
+void Chart::paintLegend(PaintContext& context, Rect& area) {
     legendRects_.clear();
-    const std::vector<LegendItem> items = legendVisible_ ? legendItems() : std::vector<LegendItem>{};
-    if (!items.empty()) {
-        const float rowHeight = std::max(swatchSize, textSize("Ag").height) + 4;
-        float x = 0, y = 0;
-        for (std::size_t i = 0; i < items.size(); ++i) {
-            const float width = swatchSize + legendGap + textSize(items[i].text).width;
-            if (x > 0 && x + width > area.width) {
-                x = 0;
-                y += rowHeight;
-            }
-            const Rect rect{rtl ? area.right() - x - width : area.x + x, area.y + y, width, rowHeight};
-            legendRects_.push_back({rect.inflated(2), i});
+    if (!legendVisible_ || area.empty()) return;
+    const auto items = legendItems();
+    if (items.empty()) return;
+
+    const auto& s = style();
+    const bool rtl = rightToLeft();
+    const bool side = legendLocation_ == LegendLocation::Start || legendLocation_ == LegendLocation::End;
+    const float rowHeight = std::max(swatchSize, textSize("Ag").height) + 4;
+    std::vector<float> widths;
+    widths.reserve(items.size());
+    struct Row { std::size_t first, end; float width; };
+    std::vector<Row> rows;
+    float widest = 0;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const float width = swatchSize + legendGap + textSize(items[i].text).width;
+        widths.push_back(width);
+        if (rows.empty() || side || rows.back().width + legendSpacing + width > area.width) {
+            rows.push_back({i, i + 1, width});
+        } else {
+            rows.back().end = i + 1;
+            rows.back().width += legendSpacing + width;
+        }
+        widest = std::max(widest, rows.back().width);
+    }
+
+    constexpr float gap = 8;
+    const float height = static_cast<float>(rows.size()) * rowHeight;
+    Rect band;
+    if (side) {
+        const float width = std::min(widest, area.width * 0.4f);
+        const float reserved = std::min(width + gap, area.width);
+        const bool right = (legendLocation_ == LegendLocation::End) != rtl;
+        band = {right ? area.right() - width : area.x, area.y, width, area.height};
+        if (!right) area.x += reserved;
+        area.width -= reserved;
+    } else {
+        const bool bottom = legendLocation_ == LegendLocation::Bottom;
+        band = takeBand(area, height + gap, bottom);
+        if (bottom) band.y += std::min(gap, band.height);
+        band.height = std::max(0.0f, band.height - gap);
+    }
+    if (band.empty()) return;
+
+    auto& p = context.painter;
+    p.pushClip(band);
+    float y = band.y + (side ? alignedOffset(legendAlignment_, band.height - height) : 0);
+    for (const Row& row : rows) {
+        if (y >= band.bottom()) break;
+        float x = side ? 0 : alignedOffset(legendAlignment_, band.width - row.width);
+        for (std::size_t i = row.first; i < row.end; ++i) {
+            const float width = std::min(widths[i], band.width);
+            const Rect rect{rtl ? band.right() - x - width : band.x + x, y, width, rowHeight};
+            legendRects_.push_back({rect.inflated(2).intersected(band), i});
             const float alpha = items[i].shown ? 1.0f : 0.35f;
             const float sx = rtl ? rect.right() - swatchSize : rect.x;
             p.fillRoundedRect({sx, rect.y + (rowHeight - swatchSize) / 2, swatchSize, swatchSize}, std::min(2.0f, s.barRadius + 1),
@@ -210,13 +290,11 @@ Rect Chart::paintFrame(PaintContext& context) {
             const float tx = rtl ? sx - legendGap : sx + swatchSize + legendGap;
             drawText(context, items[i].text, {tx, rect.y + rowHeight / 2}, withAlpha(s.text, s.text.a * (items[i].shown ? 1.0f : 0.5f)),
                      0, {rtl ? 1.0f : 0.0f, 0.5f});
-            x += width + legendSpacing;
+            x += widths[i] + legendSpacing;
         }
-        const float height = y + rowHeight + 8;
-        area.y += height;
-        area.height = std::max(0.0f, area.height - height);
+        y += rowHeight;
     }
-    return area;
+    p.popClip();
 }
 
 Chart::PlotReveal::PlotReveal(Chart& chart, paint::Painter& painter, Rect area) {
