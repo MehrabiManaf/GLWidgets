@@ -14,6 +14,7 @@
 #include <GLWidgets/Widgets/UiRoot.hpp>
 #include <GLWidgets/Widgets/WindowFrame.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -72,6 +73,38 @@ std::unique_ptr<Widget> stack(Orientation orientation, float spacing = 0) {
 }
 
 } // namespace
+
+TEST(aLabelClipsTextToItsOwnContent) {
+    UiRoot root(context());
+    auto contents = stack(Orientation::Vertical);
+    auto& label = contents->add(std::make_unique<Label>("A label wider than the space available to it"));
+    label.setMaximumSize({60, unbounded});
+    label.setPadding({3, 0, 3, 0});
+    root.setContent(std::move(contents));
+    root.setSize({200, 80});
+    root.layout();
+    paint::DrawList list;
+    root.paint(list);
+    const float right = label.mapToRoot({label.size().width - 3, 0}).x;
+    CHECK(!list.commands.empty());
+    CHECK(std::ranges::all_of(list.commands, [right](const auto& command) { return command.clip.right() <= right; }));
+}
+
+TEST(aMenuInTheTitleBarReservesSpaceForItsSeparator) {
+    UiRoot root(context());
+    auto frame = std::make_unique<WindowFrame>();
+    auto& title = frame->titleBar();
+    title.setCenter(std::make_unique<Widget>());
+    auto& bar = frame->setMenuBar(std::make_unique<MenuBar>());
+    bar.setMenus({{.text = "File", .items = {{.text = "Open"}}}});
+    root.setContent(std::move(frame));
+    root.setSize({400, 160});
+    root.layout();
+    CHECK(title.center()->bounds().left() > bar.bounds().right());
+    bar.setMenus({});
+    root.layout();
+    CHECK(near(title.center()->bounds().left(), bar.bounds().right()));
+}
 
 TEST(aWindowIsKeptOnTheScreensThereAre) {
     using platform::keptOnScreens;

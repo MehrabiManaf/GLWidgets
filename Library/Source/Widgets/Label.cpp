@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Widgets/Label.hpp>
 
+#include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
@@ -159,6 +160,8 @@ void Label::arrangeContent(const Rect& content) {
 }
 
 void Label::paint(PaintContext& context) {
+    if (content_.empty())
+        return;
     const text::TextLayout* layout = textLayout(content_.width);
     if (!layout)
         return;
@@ -180,7 +183,13 @@ void Label::paint(PaintContext& context) {
     }
     const float y = content_.y + (content_.height - size.height) / 2 + layout->opticalOffset();
     const Palette& palette = context.ui.theme.palette;
+    const bool overflows = x < content_.x || x + size.width > content_.right() ||
+                           y < content_.y || y + size.height > content_.bottom();
+    if (overflows)
+        context.painter.pushClip(content_);
     context.drawText(*layout, {x, y}, color_ ? *color_ : muted_ ? palette.mutedText : palette.text);
+    if (overflows)
+        context.painter.popClip();
 }
 
 } // namespace glw

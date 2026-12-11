@@ -16,6 +16,11 @@ namespace glw {
 
 namespace {
 
+float menuTitleGap(const Widget& start) {
+    const auto* menu = dynamic_cast<const MenuBar*>(&start);
+    return menu && menu->visible() && !menu->menus().empty() ? 13.0f : 0.0f;
+}
+
 UiHost* hostOf(const Widget& widget) {
     const UiRoot* root = widget.root();
     return root ? root->host() : nullptr;
@@ -99,7 +104,7 @@ void WindowButton::paint(PaintContext& context) {
 
 TitleBar::TitleBar() {
     setWindowArea(platform::HitArea::Caption);
-    auto title = std::make_unique<Label>();
+    auto title = std::make_unique<Label>(Label::Props{.elide = true});
     title->setMargin({12, 0, 12, 0});
     title_ = title.get();
     center_ = &addChild(std::move(title));
@@ -159,11 +164,13 @@ void TitleBar::onStyleChanged() {
 Size TitleBar::measureContent(Size available) {
     const UiContext* ui = context();
     const Size buttons = buttons_->measure(available);
-    const Size start = start_->measure({std::max(0.0f, available.width - buttons.width), available.height});
+    const float gap = menuTitleGap(*start_);
+    const Size start = start_->measure({std::max(0.0f, available.width - buttons.width - gap), available.height});
     const Insets m = center_->margin();
-    const Size center = center_->measure({std::max(0.0f, available.width - buttons.width - start.width - m.horizontal()), available.height});
+    const Size center = center_->measure({std::max(0.0f, available.width - buttons.width - start.width - gap - m.horizontal()),
+                                         available.height});
     const float height = std::max({ui ? ui->theme.titleBar.height : 32.0f, buttons.height, start.height, center.height + m.vertical()});
-    return {buttons.width + start.width + center.width + m.horizontal(), height};
+    return {buttons.width + start.width + gap + center.width + m.horizontal(), height};
 }
 
 void TitleBar::arrangeContent(const Rect& content) {
@@ -179,16 +186,26 @@ void TitleBar::arrangeContent(const Rect& content) {
     // its start: at the start side of what the buttons leave
     // Leave room for document tabs and a draggable caption beside long menus.
     const float menuLimit = title_ ? rest.width : rest.width * 0.6f;
-    const float start = std::min(start_->desiredSize().width, menuLimit);
+    const float gap = std::min(menuTitleGap(*start_), menuLimit);
+    const float start = std::min(start_->desiredSize().width, menuLimit - gap);
     start_->arrange({rtl ? rest.right() - start : rest.x, rest.y, start, rest.height});
-    rest.width -= start;
+    rest.width -= start + gap;
     if (!rtl)
-        rest.x += start;
+        rest.x += start + gap;
     arrangeInCell(*center_, rest, rtl);
 }
 
 void TitleBar::paint(PaintContext& context) {
     context.painter.fillRect({0, 0, size().width, size().height}, context.ui.theme.titleBar.background);
+    const float gap = menuTitleGap(*start_);
+    const Rect menu = start_->bounds();
+    if (gap <= 0 || menu.width <= 0)
+        return;
+    const float x = rightToLeft() ? menu.x - gap / 2 : menu.right() + gap / 2;
+    const float inset = menu.height * 0.2f;
+    const auto& palette = context.ui.theme.palette;
+    context.painter.drawLine({x, menu.y + inset}, {x, menu.bottom() - inset}, 1.0f,
+                             mix(palette.border, palette.mutedText, 0.45f));
 }
 
 // ---- frame ----
