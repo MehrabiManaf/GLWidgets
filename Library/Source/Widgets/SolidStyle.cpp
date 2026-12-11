@@ -149,8 +149,8 @@ void Theme::glass(Theme& t, bool dark) {
     t.scrollBar.cornerRadius = 3;
     t.frame.popupRadius *= 0.5f;
     t.frame.windowRadius *= 0.5f;
-    t.dock.floatingOpacity = t.frame.popupOpacity = 0.92f;
-    t.frame.windowOpacity = dark ? 0.95f : 0.92f;
+    t.dock.floatingOpacity = t.frame.popupOpacity = t.frame.windowOpacity = 0.90f;
+    t.frame.blurBehind = true;
     t.dock.islandBevel.relief = 3.0f;
     t.card.bevel.relief = 3.0f;
     t.menu.bevel.relief = t.toolTip.bevel.relief = t.dialog.bevel.relief = 3.0f;

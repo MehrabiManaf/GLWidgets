@@ -450,11 +450,15 @@ TEST(theGlassStyleRefractsLargeSurfacesAndMovesThemInSpace) {
     CHECK(glass.backdrop && glass.backdrop->directional);
     CHECK(near(glass.dock.cornerRadius, 6.5f) && near(glass.dock.tabRadius, 4.5f) && glass.button.background.normal.a < 1);
     const Theme light = Theme::light(ThemeStyle::Glass);
-    CHECK(near(glass.dock.floatingOpacity, 0.92f) && near(glass.frame.popupOpacity, 0.92f) && near(glass.frame.windowOpacity, 0.95f));
-    CHECK(near(light.dock.floatingOpacity, 0.92f) && near(light.frame.popupOpacity, 0.92f) && near(light.frame.windowOpacity, 0.92f));
-    CHECK(solid.dock.floatingOpacity == 1 && solid.frame.popupOpacity == 1 && solid.frame.windowOpacity == 1);
+    for (const Theme* theme : {&glass, &light}) {
+        CHECK(near(theme->dock.floatingOpacity, 0.90f));
+        CHECK(near(theme->frame.popupOpacity, 0.90f) && near(theme->frame.windowOpacity, 0.90f));
+        CHECK(theme->frame.blurBehind);
+    }
+    CHECK(solid.dock.floatingOpacity == 1 && solid.frame.popupOpacity == 1 && solid.frame.windowOpacity == 1 && !solid.frame.blurBehind);
     const auto blended = Theme::blend(glass, solid, 0.5f);
-    CHECK(near(blended.dock.floatingOpacity, 0.96f) && near(blended.frame.popupOpacity, 0.96f) && near(blended.frame.windowOpacity, 0.975f));
+    CHECK(near(blended.dock.floatingOpacity, 0.95f) && near(blended.frame.popupOpacity, 0.95f) &&
+          near(blended.frame.windowOpacity, 0.95f));
     CHECK(glass.chart.entrance == solid.chart.entrance && glass.cameraDistance == solid.cameraDistance);
     CHECK(glass.motion.popupEntrance == solid.motion.popupEntrance && glass.motion.variedMenus);
     if (!glass.backdrop) return;

@@ -351,16 +351,20 @@ FragmentOutput fragmentMain(VertexOutput input) {
         float2 texel = 1.0 / float2(max(width, 1u), max(height, 1u));
         float2 at = input.backdropUv + shift;
         if (input.material.w > 2.5) {
-            // Frosted glass. A compact blur keeps what is behind the pane from
-            // competing with its labels. The rim follows the surface normal.
-            // Joined pieces use the same blur and highlight at a given
-            // screen point, so their apparent material continues at the seam.
-            const float2 spread = texel * 3.6;
-            float3 blurred = 0.28 * image.SampleLevel(imageSampler, at, 0).rgb;
-            blurred += 0.18 * image.SampleLevel(imageSampler, at + float2(spread.x, spread.y * 0.4), 0).rgb;
-            blurred += 0.18 * image.SampleLevel(imageSampler, at - float2(spread.x, spread.y * 0.4), 0).rgb;
-            blurred += 0.18 * image.SampleLevel(imageSampler, at + float2(-spread.x * 0.4, spread.y), 0).rgb;
-            blurred += 0.18 * image.SampleLevel(imageSampler, at - float2(-spread.x * 0.4, spread.y), 0).rgb;
+            // Filter only the captured backdrop. Use a fixed spread in dips so
+            // adjoining panes and high-DPI windows have the same frost.
+            const float2 spread = input.uvPerDip * 8.0;
+            float3 blurred = 0.25 * image.SampleLevel(imageSampler, at, 0).rgb;
+            const float2 horizontal = float2(spread.x, 0.0);
+            const float2 vertical = float2(0.0, spread.y);
+            blurred += 0.125 * (image.SampleLevel(imageSampler, at + horizontal, 0).rgb
+                + image.SampleLevel(imageSampler, at - horizontal, 0).rgb
+                + image.SampleLevel(imageSampler, at + vertical, 0).rgb
+                + image.SampleLevel(imageSampler, at - vertical, 0).rgb);
+            [unroll] for (int k = 0; k < 4; ++k) {
+                const float2 direction = float2(k % 2 ? 1.0 : -1.0, k < 2 ? -1.0 : 1.0);
+                blurred += 0.0625 * image.SampleLevel(imageSampler, at + direction * spread, 0).rgb;
+            }
             const float dark = environment.y;
             const float shade = saturate(1.0 - input.backdropUv.y);
             const float facing = saturate(dot(n, v));

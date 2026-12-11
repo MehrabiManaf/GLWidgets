@@ -967,6 +967,7 @@ void Window::applyDockOpacity() {
     const Theme& theme = app_.impl_->context->theme;
     const float resting = floatingDock_ ? theme.dock.floatingOpacity : theme.frame.windowOpacity;
     window_->setOpacity(std::clamp(std::min(resting, dockDragOpacity_), 0.0f, 1.0f));
+    window_->setBackdropBlur(theme.frame.blurBehind && resting < 1 && dockDragOpacity_ > 0);
     root_.invalidatePaint();
 }
 
@@ -986,8 +987,9 @@ void Window::roundCorners() {
 void Window::applyPopupOpacity() {
     const float shown = entrance_.value();
     const float fade = entranceKind_ == PopupEntrance::Slide ? shown : std::min(1.0f, shown * 4);
-    const float resting = app_.impl_->context->theme.frame.popupOpacity;
-    window_->setOpacity(fade * std::clamp(resting, 0.0f, 1.0f));
+    const auto& frame = app_.impl_->context->theme.frame;
+    window_->setOpacity(fade * std::clamp(frame.popupOpacity, 0.0f, 1.0f));
+    window_->setBackdropBlur(frame.blurBehind && frame.popupOpacity < 1 && fade >= 1);
     root_.invalidatePaint();
 }
 

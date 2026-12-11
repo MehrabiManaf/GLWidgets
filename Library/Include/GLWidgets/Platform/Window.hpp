@@ -102,6 +102,7 @@ public:
     virtual void setParent(Window* parent) = 0;
     // From 0 (not seen) to 1 (opaque), where the system can (not on Wayland).
     virtual void setOpacity(float opacity) = 0;
+    virtual void setBackdropBlur(bool) {}
     // Opacity to apply when presenting into a surface with alpha.
     virtual float compositionOpacity() const { return 1; }
     // Its corners rounded by `radius` dips (0: square), where the system can round a window: on Windows (11's own round

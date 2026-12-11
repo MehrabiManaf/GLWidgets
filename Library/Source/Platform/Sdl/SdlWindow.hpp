@@ -5,7 +5,11 @@
 
 #include <SDL3/SDL_video.h>
 
+#include <memory>
+
 namespace glw::platform::sdl {
+
+class WindowsBackdrop;
 
 class SdlPlatform;
 
@@ -29,6 +33,7 @@ public:
     bool focused() const override;
     void setParent(Window* parent) override;
     void setOpacity(float opacity) override;
+    void setBackdropBlur(bool enabled) override;
     float compositionOpacity() const override { return compositionOpacity_; }
     bool setCornerRadius(float radius) override;
     Point position() const override;
@@ -80,6 +85,9 @@ private:
     std::function<Size(Size)> resizeConstraint_;
     bool maximizable_ = true;
     float compositionOpacity_ = 1;
+#ifdef _WIN32
+    std::unique_ptr<WindowsBackdrop> backdrop_;
+#endif
 };
 
 } // namespace glw::platform::sdl

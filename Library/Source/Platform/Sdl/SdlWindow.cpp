@@ -21,6 +21,7 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -133,6 +134,96 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 
 } // namespace
 
+#ifdef _WIN32
+// Layered SDL windows support opacity, but DWM does not apply its live blur to
+// that layer. Keep a non-interactive composition window immediately behind it.
+class WindowsBackdrop {
+public:
+    explicit WindowsBackdrop(HWND foreground) : foreground_(foreground) {
+        if (!foreground_) return;
+        struct Accent { int state, flags; DWORD color; int animation; };
+        struct Attribute { int id; void* data; std::size_t size; };
+        using ApplyAttribute = BOOL(WINAPI*)(HWND, Attribute*);
+        static const auto apply = std::bit_cast<ApplyAttribute>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+        if (!apply) return;
+
+        constexpr DWORD styles = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
+        window_ = CreateWindowExW(styles, L"Static", nullptr, WS_POPUP, 0, 0, 1, 1,
+                                 nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!window_) return;
+        constexpr int blurBehind = 3;
+        constexpr int accentPolicy = 19;
+        Accent accent{blurBehind, 0, 0, 0};
+        Attribute attribute{accentPolicy, &accent, sizeof accent};
+        if (!apply(window_, &attribute) || !SetWindowSubclass(window_, backdropProc, 1, 0) ||
+            !SetWindowSubclass(foreground_, foregroundProc, 2, reinterpret_cast<DWORD_PTR>(this))) {
+            DestroyWindow(std::exchange(window_, nullptr));
+            return;
+        }
+        DWM_WINDOW_CORNER_PREFERENCE corners{};
+        if (SUCCEEDED(DwmGetWindowAttribute(foreground_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners)))
+            DwmSetWindowAttribute(window_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners);
+        sync();
+    }
+
+    ~WindowsBackdrop() {
+        if (!window_) return;
+        if (foreground_) RemoveWindowSubclass(foreground_, foregroundProc, 2);
+        DestroyWindow(window_);
+    }
+
+private:
+    static LRESULT CALLBACK backdropProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+        if (message == WM_NCHITTEST) return HTTRANSPARENT;
+        if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+
+    static LRESULT CALLBACK foregroundProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR data) {
+        auto& backdrop = *reinterpret_cast<WindowsBackdrop*>(data);
+        if (message == WM_NCDESTROY) {
+            RemoveWindowSubclass(window, foregroundProc, 2);
+            backdrop.foreground_ = nullptr;
+            DestroyWindow(std::exchange(backdrop.window_, nullptr));
+        }
+        const LRESULT result = DefSubclassProc(window, message, wParam, lParam);
+        if (backdrop.window_ && (message == WM_WINDOWPOSCHANGED || message == WM_SHOWWINDOW))
+            backdrop.sync();
+        return result;
+    }
+
+    void sync() {
+        if (!IsWindowVisible(foreground_) || IsIconic(foreground_)) {
+            ShowWindow(window_, SW_HIDE);
+            return;
+        }
+        RECT bounds{};
+        if (!GetWindowRect(foreground_, &bounds)) return;
+        const bool topmost = (GetWindowLongPtrW(foreground_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        if (topmost != ((GetWindowLongPtrW(window_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0))
+            SetWindowPos(window_, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE);
+        SetWindowPos(window_, foreground_, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        // Older Windows rounds popup windows via an explicit region. Mirror it
+        // so none of the blur is visible outside the painted window.
+        if (const HRGN region = CreateRectRgn(0, 0, 0, 0)) {
+            if (GetWindowRgn(foreground_, region) != ERROR && SetWindowRgn(window_, region, FALSE)) {
+                shaped_ = true;
+            } else {
+                DeleteObject(region);
+                if (shaped_) SetWindowRgn(window_, nullptr, FALSE);
+                shaped_ = false;
+            }
+        }
+    }
+
+    HWND foreground_;
+    HWND window_ = nullptr;
+    bool shaped_ = false;
+};
+#endif
+
 SdlWindow::SdlWindow(SdlPlatform& platform, const WindowDesc& desc) : platform_(platform) {
     GLW_EXPECTS(desc.size.width > 0 && desc.size.height > 0);
     SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -233,6 +324,9 @@ HitArea SdlWindow::hitAreaAt(Point point) const {
 }
 
 SdlWindow::~SdlWindow() {
+#ifdef _WIN32
+    backdrop_.reset();
+#endif
     SDL_DestroyWindow(window_);
     platform_.windowDestroyed();
 }
@@ -352,6 +446,17 @@ void SdlWindow::setOpacity(float opacity) {
         compositionOpacity_ = opacity;
     else if (opacity != 1 || SDL_GetWindowOpacity(window_) != 1)
         SDL_SetWindowOpacity(window_, opacity);
+}
+
+void SdlWindow::setBackdropBlur(bool enabled) {
+#ifdef _WIN32
+    if (enabled && !backdrop_)
+        backdrop_ = std::make_unique<WindowsBackdrop>(hwndOf(window_));
+    else if (!enabled)
+        backdrop_.reset();
+#else
+    (void)enabled;
+#endif
 }
 
 void SdlWindow::setParent(Window* parent) {
