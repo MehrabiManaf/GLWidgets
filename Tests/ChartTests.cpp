@@ -659,6 +659,113 @@ TEST(aTreeMapZoomsIntoANodeAndOut) {
     CHECK(c.chart->focus().empty());
 }
 
+TEST(aTreeMapKeepsUpWithLiveDataAndFinishesZooming) {
+    using namespace std::chrono_literals;
+    tests::testScheduler().setAnimationsEnabled(true);
+    {
+        Shown<TreeMap> c;
+        TreeMapNode root{.children = {
+            {.label = "folder", .children = {{.label = "first", .value = 4}, {.label = "second", .value = 4}}},
+            {.label = "outside", .value = 12}}};
+        const std::array<std::size_t, 2> first{0, 0}, added{0, 2};
+        c.chart->setRoot(root);
+        c.paint();
+        tests::advance(2s);
+        c.paint();
+
+        const auto before = c.chart->tileRect(first);
+        root.children[1].value = 16;
+        c.chart->setRoot(root);
+        c.paint();
+        CHECK(before && c.chart->tileRect(first) == before);
+
+        tests::advance(250ms);
+        root.children[1].value = 18;
+        c.chart->setRoot(root);
+        c.paint();
+        tests::advance(150ms);
+        CHECK(tests::testScheduler().animating());
+        tests::advance(100ms);
+        CHECK(!tests::testScheduler().animating());
+
+        root.children[1].value = 20;
+        c.chart->setRoot(root);
+        c.paint();
+        tests::advance(16ms);
+        root.children[0].children.push_back({.label = "new", .value = 3});
+        c.chart->setRoot(root);
+        c.paint();
+        const auto live = c.chart->tileRect(added);
+        CHECK(live && live->width > 10 && live->height > 10);
+        CHECK(tests::testScheduler().animating());
+
+        // The worker's data reaches the scheduler before the old animation is stepped for that frame.
+        tests::testScheduler().post([&] {
+            root.children[0].children[0].value = 5;
+            c.chart->setRoot(root);
+        });
+        tests::advance(16ms);
+        c.paint();
+        CHECK(c.chart->tileRect(added) != live);
+        tests::advance(150ms);
+        c.paint();
+        CHECK(!tests::testScheduler().animating());
+
+        const auto beforeZoom = c.chart->tileRect(added);
+        c.chart->setFocus({0});
+        root.children[0].children[0].value = 6;
+        c.chart->setRoot(root); // data before the first frame of the zoom
+        c.paint();
+        CHECK(c.chart->tileRect(added) == beforeZoom);
+        CHECK(tests::testScheduler().animating());
+        for (int frame = 0; frame < 40; ++frame) {
+            tests::advance(16ms);
+            root.children[0].children[0].value += 0.1;
+            c.chart->setRoot(root);
+            c.paint();
+        }
+        const auto zoomed = c.chart->tileRect(added);
+        CHECK(zoomed && beforeZoom && zoomed->width * zoomed->height > 2 * beforeZoom->width * beforeZoom->height);
+        tests::advance(150ms);
+        c.paint();
+        CHECK(!tests::testScheduler().animating());
+        Shown<TreeMap> reference;
+        reference.chart->setAnimated(false);
+        reference.chart->setRoot(root);
+        reference.chart->setFocus({0});
+        reference.paint();
+        CHECK(c.chart->focus() == std::vector<std::size_t>{0});
+        CHECK(c.chart->tileRect(added) == reference.chart->tileRect(added));
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
+TEST(aLiveTreeMapGrowsReorderedTilesInTheirNewSlots) {
+    using namespace std::chrono_literals;
+    tests::testScheduler().setAnimationsEnabled(true);
+    {
+        Shown<TreeMap> c;
+        TreeMapNode root{.children = {{.label = "first", .value = 9}, {.label = "second", .value = 1}}};
+        const std::array<std::size_t, 1> first{0};
+        c.chart->setRoot(root);
+        c.paint();
+        const auto before = c.chart->tileRect(first);
+        tests::advance(16ms);
+        std::swap(root.children[0].value, root.children[1].value);
+        c.chart->setRoot(root);
+        c.paint();
+        const auto starting = c.chart->tileRect(first);
+        tests::advance(150ms);
+        c.paint();
+        const auto target = c.chart->tileRect(first);
+        CHECK(before && target && std::abs(before->center().x - target->center().x) > 100);
+        CHECK(starting && target && near(starting->center().x, target->center().x, 0.001) &&
+              near(starting->center().y, target->center().y, 0.001));
+        CHECK(starting && target && starting->width < target->width);
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
 // ---- bars ----
 
 TEST(aBarChartStacksGroupsAndShares) {

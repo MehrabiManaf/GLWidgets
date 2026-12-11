@@ -9,8 +9,8 @@
 // Zooming is going into a node: a click on a tile with children (or the wheel turned in over it) makes it fill the
 // chart, its tiles growing out of where they were; the path to it shows along the top, each of its names a way back
 // there, and a right click, Backspace or the wheel turned out goes back up a level. New data (setRoot) is eased to as
-// well: each tile from where it was (tiles matched by the names on their paths), so that a live hierarchy moves rather
-// than jumps.
+// well, matching tiles by the names on their paths. Live updates shorten the data transition and retarget it from the
+// current layout. Zooming has its own timeline and can finish while the data changes.
 //
 // The top level's tiles take the style's series colors in turn (or their own), and their children shades of their
 // parent's; the tile under the mouse is lit, with its path, its value and its share of its parent by the mouse.
@@ -47,7 +47,7 @@ public:
     explicit TreeMap(Props props);
     ~TreeMap() override;
 
-    // Its data (eased to, from what shows). What it was zoomed into stays, as far down as the new data has it.
+    // Its data, eased according to the rate at which it changes. The current zoom is kept as far down as the new data allows.
     void setRoot(TreeMapNode root);
     const TreeMapNode& root() const { return root_; }
     void setDepth(int depth);
@@ -88,7 +88,10 @@ private:
     // Its tiles laid out in `area`, for the node of `path` and the levels under it.
     void layOut(const TreeMapNode& node, std::vector<std::size_t>& path, const std::string& key, Rect area, int level,
                 Color color, std::vector<Tile>& out) const;
-    void changed(std::size_t oldDepth);
+    enum class Motion { Immediate, Data, View };
+    void changed(Motion motion, std::size_t oldDepth);
+    void invalidateLayout();
+    Rect startRect(const Tile& tile) const;
     Rect shownRect(const Tile& tile) const;
     std::string format(double value) const;
     float headerHeight() const;
@@ -99,7 +102,11 @@ private:
     std::vector<Tile> tiles_;                           // as last laid out
     Rect laidOutIn_;
     bool stale_ = true;
-    bool eased_ = false;                                // the next layout eased to from what shows
+    Motion motion_ = Motion::Immediate;
+    bool restartMotion_ = false;
+    bool dataChanged_ = false;
+    bool fastDataMotion_ = false;
+    std::optional<TimePoint> lastDataLayout_;
     std::unordered_map<std::string, Rect> from_;        // where the tiles were when it changed
     Animation progress_;
     LevelMotion levelMotion_;

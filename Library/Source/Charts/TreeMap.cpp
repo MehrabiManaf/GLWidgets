@@ -21,6 +21,7 @@ constexpr float inset = 3;                      // a parent's children in from i
 constexpr const char* separator = " \xE2\x80\xBA ";     // " › ": between the names of a path
 constexpr const char* arrow = "\xE2\x80\xBA";           // ... along the top, a little apart from them
 constexpr float crumbGap = 5;
+constexpr auto minimumDataTransition = std::chrono::milliseconds(140);
 
 // The rectangles of `values` (largest first, none 0) filling `area`, squarified: rows along its shorter side, each as
 // long as keeps the worst of its tiles' aspects falling.
@@ -101,17 +102,27 @@ TreeMap::~TreeMap() = default;
 
 void TreeMap::setRoot(TreeMapNode root) {
     root_ = std::move(root);
+    dataChanged_ = true;
     // as far down the focus as the new data goes
+    const auto oldDepth = focus_.size();
     std::size_t valid = 0;
     for (const TreeMapNode* node = &root_; valid < focus_.size() && focus_[valid] < node->children.size(); ++valid)
         node = &node->children[focus_[valid]];
     focus_.resize(valid);
-    changed(focus_.size());
+
+    if (valid == oldDepth && motion_ == Motion::View && (restartMotion_ || progress_.running())) {
+        // Keep the zoom's starting rectangles and clock while updating its destination.
+        invalidateLayout();
+        return;
+    }
+    changed(tiles_.empty() ? Motion::Immediate : Motion::Data, valid);
 }
 
 void TreeMap::setDepth(int depth) {
-    props_.depth = std::max(1, depth);
-    changed(focus_.size());
+    depth = std::max(1, depth);
+    if (props_.depth == depth) return;
+    props_.depth = depth;
+    changed(tiles_.empty() ? Motion::Immediate : Motion::View, focus_.size());
 }
 
 void TreeMap::setFocus(std::vector<std::size_t> path) {
@@ -119,7 +130,7 @@ void TreeMap::setFocus(std::vector<std::size_t> path) {
         return;
     const auto oldDepth = focus_.size();
     focus_ = std::move(path);
-    changed(oldDepth);
+    changed(tiles_.empty() ? Motion::Immediate : Motion::View, oldDepth);
 }
 
 bool TreeMap::zoomOut() {
@@ -156,30 +167,35 @@ const TreeMapNode* TreeMap::nodeOf(std::span<const std::size_t> path) const {
     return node;
 }
 
-void TreeMap::changed(std::size_t oldDepth) {
-    levelMotion_.redirect(stale_ ? 0.0f : progress_.value(), oldDepth, focus_.size());
-    // from where they show now
-    if (!stale_) {
-        decltype(from_) shown;
-        for (const Tile& t : tiles_)
-            shown.emplace(t.key, shownRect(t));
-        from_ = std::move(shown);
-    }
-    eased_ = true;
+void TreeMap::changed(Motion motion, std::size_t oldDepth) {
+    if (motion == Motion::View)
+        levelMotion_.redirect(restartMotion_ ? 0.0f : progress_.value(), oldDepth, focus_.size());
+    else
+        levelMotion_ = {};
+    motion_ = motion;
+    restartMotion_ = true;
+    invalidateLayout();
+}
+
+void TreeMap::invalidateLayout() {
     stale_ = true;
     hovered_.reset();
     invalidatePaint();
 }
 
+Rect TreeMap::startRect(const Tile& tile) const {
+    if (const auto from = from_.find(tile.key); from != from_.end())
+        return from->second;
+    // Live tiles appear at a readable size even if a new target arrives before they finish growing.
+    const float scale = fastDataMotion_ ? 0.85f : 0.0f;
+    const Point c = tile.rect.center();
+    const float width = tile.rect.width * scale, height = tile.rect.height * scale;
+    return {c.x - width / 2, c.y - height / 2, width, height};
+}
+
 Rect TreeMap::shownRect(const Tile& tile) const {
     const float t = progress_.value();
-    if (t >= 1)
-        return tile.rect;
-    if (const auto from = from_.find(tile.key); from != from_.end())
-        return between(from->second, tile.rect, t);
-    // a tile that is new: out of its middle
-    const Point c = tile.rect.center();
-    return between({c.x, c.y, 0, 0}, tile.rect, t);
+    return t < 1 ? between(startRect(tile), tile.rect, t) : tile.rect;
 }
 
 void TreeMap::layOut(const TreeMapNode& node, std::vector<std::size_t>& path, const std::string& key, Rect area, int level,
@@ -264,8 +280,33 @@ void TreeMap::paint(PaintContext& context) {
 
     // laid out again when it changed, or when its room did (at once then)
     if (stale_ || !(laidOutIn_ == area)) {
-        if (!stale_)
-            from_.clear();
+        const bool retarget = !stale_ || restartMotion_;
+        Duration duration = restartMotion_ && motion_ != Motion::Immediate ? transition() * 2 : Duration::zero();
+        bool fastData = false;
+        if (dataChanged_) {
+            if (const auto* clock = scheduler()) {
+                const auto now = clock->now();
+                if (retarget && motion_ == Motion::Data && lastDataLayout_ && now >= *lastDataLayout_) {
+                    // Measure once per layout, so multiple mutations in one frame do not shorten the motion by themselves.
+                    const Duration floor = std::min(duration, Duration(minimumDataTransition));
+                    const Duration adjusted = std::clamp((now - *lastDataLayout_) * 9 / 10, floor, duration);
+                    fastData = adjusted < duration;
+                    duration = adjusted;
+                }
+                lastDataLayout_ = now;
+            } else {
+                lastDataLayout_.reset();
+            }
+        }
+        if (levelMotion_.peak != 0)
+            duration = std::min(duration, Duration(std::chrono::milliseconds(300)));
+        if (duration > Duration::zero()) {
+            // The scheduler has already stepped the old motion. Sample it here, after all updates for this frame.
+            decltype(from_) shown;
+            for (const Tile& t : tiles_)
+                shown.emplace(t.key, shownRect(t));
+            from_ = std::move(shown);
+        }
         const TreeMapNode* node = nodeOf(focus_);
         if (!node) {
             focus_.clear();
@@ -283,18 +324,29 @@ void TreeMap::paint(PaintContext& context) {
         if (rtl)
             for (Tile& t : tiles_)
                 t.rect.x = area.x + area.right() - t.rect.right();
-        laidOutIn_ = area;
-        Duration duration = stale_ && eased_ ? transition() * 2 : Duration::zero();
-        if (levelMotion_.peak != 0)
-            duration = std::min(duration, Duration(std::chrono::milliseconds(300)));
-        stale_ = eased_ = false;
-        if (duration > Duration::zero()) {
-            progress_.set(0);
-            progress_.animateTo(scheduler(), 1, duration, Easing::InOutCubic);
-        } else {
-            from_.clear();
-            progress_.set(1);
+        if (fastData) {
+            // Repacking can send a tile across the plot. Grow it in its new slot rather than crossing other tiles.
+            for (const Tile& t : tiles_) {
+                const auto previous = from_.find(t.key);
+                if (previous == from_.end()) continue;
+                const Rect& old = previous->second;
+                const Rect overlap = old.intersected(t.rect);
+                const float smallerArea = std::min(old.width * old.height, t.rect.width * t.rect.height);
+                if (overlap.width * overlap.height <= smallerArea * 0.6f) from_.erase(previous);
+            }
         }
+        laidOutIn_ = area;
+        if (retarget) {
+            fastDataMotion_ = fastData;
+            if (duration > Duration::zero()) {
+                progress_.set(0);
+                progress_.animateTo(scheduler(), 1, duration, fastData ? Easing::OutCubic : Easing::InOutCubic);
+            } else {
+                from_.clear();
+                progress_.set(1);
+            }
+        }
+        stale_ = restartMotion_ = dataChanged_ = false;
     }
 
     const float radius = s.barRadius;
@@ -308,8 +360,7 @@ void TreeMap::paint(PaintContext& context) {
         const float to = fit(t.rect) ? 1.0f : 0.0f;
         if (progress >= 1)
             return to;
-        const auto was = from_.find(t.key);
-        const float from = was != from_.end() && fit(was->second) ? 1.0f : 0.0f;
+        const float from = fit(startRect(t)) ? 1.0f : 0.0f;
         return from + (to - from) * progress;
     };
     if (!tiles_.empty())
