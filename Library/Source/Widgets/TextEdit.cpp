@@ -710,14 +710,16 @@ void TextEdit::paint(PaintContext& context) {
         const Rect r{0, 0, size().width, size().height};
         frameBorder_.to(scheduler(), f.borderWidth > 0 ? f.border.resolve(state) : Color{0, 0, 0, 0}, context.ui.theme.motion.fast);
         frameGlow_.to(scheduler(), state.focused ? f.focusRing : withAlpha(f.focusRing, 0), context.ui.theme.motion.normal);
-        paintFocusGlow(p, r, f.cornerRadius, frameGlow_.value());
-        paintSunken(p, r, f.cornerRadius, f.background.resolve(state), frameBorder_.value(), f.bevel);
+        // A multiline frame keeps its corners clear of the text and scroll bars.
+        const float radius = std::min(f.cornerRadius, 6.0f);
+        paintFocusGlow(p, r, radius, frameGlow_.value());
+        paintSunken(p, r, radius, f.background.resolve(state), frameBorder_.value(), f.bevel);
         if (state.focused && f.focusLineWidth > 0) {
             // along the bottom, within the rounded corners
             p.pushClip(r);
-            p.fillRoundedRect({r.x, r.bottom() - f.focusLineWidth - f.cornerRadius, r.width, f.focusLineWidth + f.cornerRadius},
-                              f.cornerRadius, f.focusLine);
-            p.fillRect({r.x, r.bottom() - f.focusLineWidth - f.cornerRadius, r.width, f.cornerRadius}, f.background.resolve(state));
+            p.fillRoundedRect({r.x, r.bottom() - f.focusLineWidth - radius, r.width, f.focusLineWidth + radius},
+                              radius, f.focusLine);
+            p.fillRect({r.x, r.bottom() - f.focusLineWidth - radius, r.width, radius}, f.background.resolve(state));
             p.popClip();
         }
     } else {

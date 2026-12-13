@@ -152,7 +152,7 @@ struct ButtonStyle {
     Insets padding{12, 3, 12, 3};
     Color focusRing;                // a glow around it while it has the focus
     Color ripple{0, 0, 0, 0};                   // a press's: a circle out of where it was pressed, fading (transparent: none)
-    float hoverLift = 0;            // how far the face and its label rise toward the camera, in dips
+    float hoverLift = 0;            // how far the face rises toward the camera, in dips
 };
 
 struct LineEditStyle {

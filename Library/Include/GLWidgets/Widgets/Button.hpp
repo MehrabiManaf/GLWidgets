@@ -64,9 +64,8 @@ private:
     ColorTransition border_{[this] { invalidatePaint(); }};
     ColorTransition glow_{[this] { invalidatePaint(); }};
     Ripple ripple_{[this] { invalidatePaint(); }};
-    bool liftOnHover_ = false;
     Animation hoverLift_{[this] { invalidatePaint(); }};
-    std::optional<paint::Painter::Mark> faceMark_;
+    std::optional<paint::Painter::Mark> hoverMark_;
     Press press_{[this] { invalidatePaint(); }};
 };
 

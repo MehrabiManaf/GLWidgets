@@ -92,9 +92,7 @@ void Button::onKey(KeyEvent& event) {
     }
 }
 
-void Button::onHoverChanged(bool hovered) {
-    if (hovered)
-        liftOnHover_ = style().hoverLift > 0 && randomWay(2) == 1;
+void Button::onHoverChanged(bool) {
     invalidatePaint();
 }
 
@@ -111,26 +109,26 @@ void Button::paint(PaintContext& context) {
     border_.to(scheduler(), s.borderWidth > 0 ? s.border.resolve(v) : Color{0, 0, 0, 0}, fast);
     glow_.to(scheduler(), v.focused ? s.focusRing : withAlpha(s.focusRing, 0), context.ui.theme.motion.normal);
     if (s.hoverLift > 0) {
-        hoverLift_.animateTo(scheduler(), liftOnHover_ && v.hovered && !v.disabled && !v.pressed ? 1.0f : 0.0f, fast);
+        hoverLift_.animateTo(scheduler(), v.hovered && !v.disabled && !v.pressed ? 1.0f : 0.0f, fast);
         if (hoverLift_.value() > 0)
-            faceMark_ = context.painter.mark();
+            hoverMark_ = context.painter.mark();
     }
     paintFocusGlow(context.painter, r, s.cornerRadius, glow_.value());
     press_.to(scheduler(), v.pressed, context.ui.theme.motion);
     paintRaised(context.painter, r, s.cornerRadius, background_.value(), border_.value(), s.bevel, press_.value());
     ripple_.paint(context.painter, r.inflated(-1), std::max(0.0f, s.cornerRadius - 1), s.ripple);
-    // the label paints after this, in the color of the state
     label_->setColor(s.text.resolve(v));
 }
 
 void Button::paintOver(PaintContext& context) {
-    if (!faceMark_)
+    if (!hoverMark_)
         return;
+    // Apply the same projection to the face and to the label drawn over it.
     const float height = style().hoverLift * hoverLift_.value();
     const Point center = context.painter.transform().map(Point{size().width / 2, size().height / 2});
     const float angle = height / std::max(80.0f, size().width);
-    context.painter.place(*faceMark_, center, {.lift = height, .turn = paint::Quaternion::axisAngle({-0.4f, 1, 0}, angle)});
-    faceMark_.reset();
+    context.painter.place(*hoverMark_, center, {.lift = height, .turn = paint::Quaternion::axisAngle({-0.4f, 1, 0}, angle)});
+    hoverMark_.reset();
 }
 
 void Button::ripple(Point at) {
