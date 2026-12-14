@@ -4,7 +4,6 @@
 // A push button with a label: clicked by the mouse (pressed and released on it), or by Enter or Space when it has the
 // focus. It looks as its ButtonStyle says: the theme's, or its own.
 #include <GLWidgets/Export.hpp>
-#include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/Animation.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
 #include <GLWidgets/Widgets/Label.hpp>
@@ -42,7 +41,7 @@ public:
 
 protected:
     void paint(PaintContext& context) override;
-    void paintOver(PaintContext& context) override;
+    paint::Transform childrenTransform() const override { return {1, contentOffset_}; }
     void onMouse(MouseEvent& event) override;
     void onKey(KeyEvent& event) override;
     void onHoverChanged(bool hovered) override;
@@ -65,7 +64,7 @@ private:
     ColorTransition glow_{[this] { invalidatePaint(); }};
     Ripple ripple_{[this] { invalidatePaint(); }};
     Animation hoverLift_{[this] { invalidatePaint(); }};
-    std::optional<paint::Painter::Mark> hoverMark_;
+    Point contentOffset_;
     Press press_{[this] { invalidatePaint(); }};
 };
 

@@ -141,6 +141,34 @@ TEST(aButtonsColorsEaseAndThenNothingIsDrawn) {
     CHECK(!root.needsPaint() && !tests::testScheduler().nextDeadline());
 }
 
+TEST(hoverLiftKeepsButtonTextOnThePixelGrid) {
+    Animated on;
+    UiRoot root(tests::testContext());
+    auto button = std::make_unique<Button>("Flow Script");
+    button->setStyle(Theme::dark(ThemeStyle::Solid).button);
+    auto& label = button->label();
+    root.setContent(std::move(button));
+    root.setSize({850, 480});
+    root.setScale(1.25f);
+    paint::DrawList list;
+    root.paint(list);
+    const Point start = label.mapToRoot({});
+    root.dispatch(platform::MouseMoved{1, label.mapToRoot({2, 2})});
+    root.paint(list);
+    tests::advance(40ms);
+    root.paint(list);
+    CHECK(label.mapToRoot({}) != start);
+    bool sawText = false;
+    for (const auto& vertex : list.vertices) {
+        if (vertex.kind != static_cast<float>(paint::VertexKind::Mask))
+            continue;
+        sawText = true;
+        const Point pixel = vertex.position * root.scale();
+        CHECK(near(pixel.x, std::round(pixel.x)) && near(pixel.y, std::round(pixel.y)));
+    }
+    CHECK(sawText);
+}
+
 TEST(aCaretBlinksThenRests) {
     UiRoot root(tests::testContext());
     auto made = std::make_unique<LineEdit>();
