@@ -598,6 +598,32 @@ TEST(aPieChartEasesToNewValues) {
     tests::testScheduler().setAnimationsEnabled(false);
 }
 
+TEST(aLivePieRetargetsNestedSlicesBeforeTheAnimationStep) {
+    using namespace std::chrono_literals;
+    tests::testScheduler().setAnimationsEnabled(true);
+    {
+        Shown<PieChart> c;
+        c.chart->setSlices({group("a", {leaf("x", 1), leaf("y", 2)}), leaf("b", 6)});
+        tests::advance(1s);
+        for (int frame = 0; frame < 32; ++frame) {
+            tests::testScheduler().post([&] {
+                c.chart->setSlices({group("a", {leaf("x", 4), leaf("y", 3)}), leaf("b", 2)});
+                c.chart->setValue(1, 1);
+            });
+            tests::advance(16ms);
+            c.paint();
+            if (frame == 1) {
+                CHECK(c.chart->shownValue(0) > 3 && c.chart->shownValue(0) < 7);
+                CHECK(c.chart->shownValue(1) < 6 && c.chart->shownValue(1) > 1);
+            }
+        }
+        CHECK(c.chart->shownValue(0) > 6.5 && c.chart->shownValue(1) < 1.5);
+        tests::advance(1s);
+        CHECK(c.chart->shownValue(0) == 7 && c.chart->shownValue(1) == 1);
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
 // ---- treemaps ----
 
 TEST(aTreeMapsTilesAreAsLargeAsTheirValues) {
@@ -740,7 +766,7 @@ TEST(aTreeMapKeepsUpWithLiveDataAndFinishesZooming) {
     tests::testScheduler().setAnimationsEnabled(false);
 }
 
-TEST(aLiveTreeMapGrowsReorderedTilesInTheirNewSlots) {
+TEST(aLiveTreeMapRetargetsWithoutJumpingOrSwappingStrips) {
     using namespace std::chrono_literals;
     tests::testScheduler().setAnimationsEnabled(true);
     {
@@ -755,13 +781,15 @@ TEST(aLiveTreeMapGrowsReorderedTilesInTheirNewSlots) {
         c.chart->setRoot(root);
         c.paint();
         const auto starting = c.chart->tileRect(first);
-        tests::advance(150ms);
+        tests::advance(35ms);
+        const auto moving = c.chart->tileRect(first);
+        tests::advance(115ms);
         c.paint();
         const auto target = c.chart->tileRect(first);
         CHECK(before && target && std::abs(before->center().x - target->center().x) > 100);
-        CHECK(starting && target && near(starting->center().x, target->center().x, 0.001) &&
-              near(starting->center().y, target->center().y, 0.001));
-        CHECK(starting && target && starting->width < target->width);
+        CHECK(starting == before);
+        CHECK(starting && moving && target && starting->width > moving->width && moving->width > target->width);
+        CHECK(starting && target && near(starting->x, target->x, 0.001));
     }
     tests::testScheduler().setAnimationsEnabled(false);
 }

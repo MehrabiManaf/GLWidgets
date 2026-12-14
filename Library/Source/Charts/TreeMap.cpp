@@ -25,7 +25,8 @@ constexpr auto minimumDataTransition = std::chrono::milliseconds(140);
 
 // The rectangles of `values` (largest first, none 0) filling `area`, squarified: rows along its shorter side, each as
 // long as keeps the worst of its tiles' aspects falling.
-std::vector<Rect> squarify(std::span<const double> values, Rect area) {
+std::vector<Rect> squarify(std::span<const double> values, Rect area,
+                           std::vector<std::pair<std::size_t, bool>>& rows) {
     std::vector<Rect> out(values.size(), Rect{area.x, area.y, 0, 0});
     const double total = std::accumulate(values.begin(), values.end(), 0.0);
     if (!(total > 0) || area.empty())
@@ -33,8 +34,11 @@ std::vector<Rect> squarify(std::span<const double> values, Rect area) {
     const double scale = static_cast<double>(area.width) * area.height / total;
     double fx = area.x, fy = area.y, fw = area.width, fh = area.height;
     std::size_t i = 0;
+    const bool reuse = !rows.empty();
+    std::size_t row = 0;
     while (i < values.size()) {
-        const double side = std::min(fw, fh);
+        const bool vertical = reuse ? rows[row].second : fw >= fh;
+        const double side = vertical ? fh : fw;
         if (side <= 0)
             break;
         // the worst aspect of a row of `sum` with its largest `most` and smallest `least`, along `side`
@@ -43,27 +47,30 @@ std::vector<Rect> squarify(std::span<const double> values, Rect area) {
         };
         std::size_t j = i;
         double sum = 0, aspect = std::numeric_limits<double>::infinity();
-        while (j < values.size()) {
+        const auto end = reuse ? rows[row].first : values.size();
+        while (j < end) {
             const double next = sum + values[j] * scale;
             const double w = worst(next, values[i] * scale, values[j] * scale);
-            if (j > i && w > aspect)
+            if (!reuse && j > i && w > aspect)
                 break;
             aspect = w;
             sum = next;
             ++j;
         }
+        if (!reuse) rows.emplace_back(j, vertical);
+        ++row;
         // the row: across the shorter side, as thick as its area takes
         const double thickness = sum / side;
         double along = 0;
         for (std::size_t k = i; k < j; ++k) {
             const double length = values[k] * scale / thickness;
-            if (fw >= fh)
+            if (vertical)
                 out[k] = {static_cast<float>(fx), static_cast<float>(fy + along), static_cast<float>(thickness), static_cast<float>(length)};
             else
                 out[k] = {static_cast<float>(fx + along), static_cast<float>(fy), static_cast<float>(length), static_cast<float>(thickness)};
             along += length;
         }
-        if (fw >= fh) {
+        if (vertical) {
             fx += thickness;
             fw -= thickness;
         } else {
@@ -199,20 +206,30 @@ Rect TreeMap::shownRect(const Tile& tile) const {
 }
 
 void TreeMap::layOut(const TreeMapNode& node, std::vector<std::size_t>& path, const std::string& key, Rect area, int level,
-                     Color color, std::vector<Tile>& out) const {
-    // its children with something in them, the largest first
-    std::vector<std::size_t> order;
+                     Color color, const Packings& previous) {
+    // Keep the strip boundaries and axes of a live group. Sorting random
+    // values every frame would send all the tiles through the plot's center.
+    auto& packing = packings_[key];
+    packing = {};
+    auto& order = packing.order;
     std::vector<double> totals(node.children.size());
     for (std::size_t i = 0; i < node.children.size(); ++i) {
         totals[i] = node.children[i].total();
         if (totals[i] > 0)
             order.push_back(i);
     }
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return totals[a] > totals[b]; });
+    const auto old = previous.find(key);
+    if (old != previous.end() && old->second.order.size() == order.size() && !old->second.rows.empty() &&
+        old->second.rows.back().first == order.size() &&
+        std::ranges::all_of(old->second.order, [&](auto i) { return i < totals.size() && totals[i] > 0; })) {
+        packing = old->second;
+    } else {
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return totals[a] > totals[b]; });
+    }
     std::vector<double> values;
     for (std::size_t i : order)
         values.push_back(totals[i]);
-    const std::vector<Rect> rects = squarify(values, area);
+    const std::vector<Rect> rects = squarify(values, area, packing.rows);
     const ChartStyle& s = style();
     const float header = headerHeight();
     for (std::size_t k = 0; k < order.size(); ++k) {
@@ -239,9 +256,9 @@ void TreeMap::layOut(const TreeMapNode& node, std::vector<std::size_t>& path, co
         childKey += child.label.source.empty() ? "#" + std::to_string(index) : translate(child.label);
         path.push_back(index);
         const bool parent = !child.children.empty() && level + 1 < props_.depth && r.width > 48 && r.height > header + 24;
-        out.push_back({childKey, path, r, c, level, parent, &child});
+        tiles_.push_back({childKey, path, r, c, level, parent, &child});
         if (parent)
-            layOut(child, path, childKey, {r.x + inset, r.y + header, r.width - 2 * inset, r.height - header - inset}, level + 1, c, out);
+            layOut(child, path, childKey, {r.x + inset, r.y + header, r.width - 2 * inset, r.height - header - inset}, level + 1, c, previous);
         path.pop_back();
     }
 }
@@ -320,21 +337,13 @@ void TreeMap::paint(PaintContext& context) {
         }
         tiles_.clear();
         std::vector<std::size_t> path = focus_;
-        layOut(*node, path, key, area, 0, palette.accent, tiles_);
+        Packings previous;
+        if (fastData && area == laidOutIn_) previous.swap(packings_);
+        else packings_.clear();
+        layOut(*node, path, key, area, 0, palette.accent, previous);
         if (rtl)
             for (Tile& t : tiles_)
                 t.rect.x = area.x + area.right() - t.rect.right();
-        if (fastData) {
-            // Repacking can send a tile across the plot. Grow it in its new slot rather than crossing other tiles.
-            for (const Tile& t : tiles_) {
-                const auto previous = from_.find(t.key);
-                if (previous == from_.end()) continue;
-                const Rect& old = previous->second;
-                const Rect overlap = old.intersected(t.rect);
-                const float smallerArea = std::min(old.width * old.height, t.rect.width * t.rect.height);
-                if (overlap.width * overlap.height <= smallerArea * 0.6f) from_.erase(previous);
-            }
-        }
         laidOutIn_ = area;
         if (retarget) {
             fastDataMotion_ = fastData;
@@ -429,8 +438,10 @@ void TreeMap::paint(PaintContext& context) {
         // than what is in it)
         const paint::Painter::Mark mark = coming || lifts || levelLift != 0 ? p.markHere() : paint::Painter::Mark{};
         paintTile(i, t, r);
-        if (lifts && !t.parent)
-            placeLifted(p, mark, pieceLift(t.key), r, piecePress(t.key));       // (leaning where the mouse is on it)
+        if (lifts && !t.parent) {
+            const float lean = std::min(1.0f, 155.0f / std::max(r.width, r.height));
+            placeLifted(p, mark, pieceLift(t.key) * lean, r, piecePress(t.key));
+        }
         if (levelLift != 0)
             tiltLevelPiece(p, mark, r.center(), {1, 0}, levelLift);
         if (coming && area.width > 0 && area.height > 0) {

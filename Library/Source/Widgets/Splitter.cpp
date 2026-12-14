@@ -3,6 +3,7 @@
 #include <GLWidgets/Widgets/Splitter.hpp>
 
 #include <GLWidgets/Widgets/Bevel.hpp>
+#include <GLWidgets/Widgets/Docking.hpp>
 
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
@@ -388,6 +389,9 @@ namespace {
 Widget* heldBy(Widget* widget, Orientation orientation) {
     const auto along = [orientation](const Widget& w) { return orientation == Orientation::Horizontal ? w.size().width : w.size().height; };
     while (!dynamic_cast<Splitter*>(widget)) {
+        // Even with its tab bar hidden, a dock stack is one pane. The
+        // splitters inside its content belong to the panel, not the dock tree.
+        if (dynamic_cast<DockTabs*>(widget)) return widget;
         Widget* only = nullptr;
         for (const auto& child : widget->children()) {
             if (!child->visible())

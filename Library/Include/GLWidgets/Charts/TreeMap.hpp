@@ -85,9 +85,15 @@ private:
         const TreeMapNode* node = nullptr;
     };
     const TreeMapNode* nodeOf(std::span<const std::size_t> path) const;
+    struct Packing {
+        std::vector<std::size_t> order;
+        std::vector<std::pair<std::size_t, bool>> rows; // end index, vertical strip
+    };
+    using Packings = std::unordered_map<std::string, Packing>;
+    Packings packings_;
     // Its tiles laid out in `area`, for the node of `path` and the levels under it.
     void layOut(const TreeMapNode& node, std::vector<std::size_t>& path, const std::string& key, Rect area, int level,
-                Color color, std::vector<Tile>& out) const;
+                Color color, const Packings& previous);
     enum class Motion { Immediate, Data, View };
     void changed(Motion motion, std::size_t oldDepth);
     void invalidateLayout();

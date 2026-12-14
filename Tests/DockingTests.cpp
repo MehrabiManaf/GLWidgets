@@ -86,6 +86,27 @@ TEST(addPanelMakesTheTree) {
     CHECK((d.area->panelIds() == std::vector<std::string>{"palette", "graph", "output", "search"}));
 }
 
+TEST(equalDockSharesStopAtThePanelEvenWithItsTabHidden) {
+    UiRoot root(tests::testContext());
+    root.setSize({600, 800});
+    auto area = std::make_unique<DockArea>();
+    auto& top = area->addPanel(panel("details"));
+    auto split = std::make_unique<Splitter>(Splitter::Props{.orientation = Orientation::Vertical});
+    auto& first = split->add(std::make_unique<Widget>());
+    auto& last = split->add(std::make_unique<Widget>());
+    first.setStretch(1);
+    last.setStretch(3);
+    auto& bottom = area->addPanel({"debugger", "Debugger", std::move(split)}, &top, DockSide::Bottom, 0.7f);
+    bottom.setTabBarHidden(true);
+    root.setContent(std::move(area));
+    root.layout();
+    auto& outer = dynamic_cast<DockSplit&>(*top.parent());
+    outer.shareEqually(0);
+    root.layout();
+    CHECK(near(top.bounds().height, bottom.bounds().height));
+    CHECK(first.bounds().height > 0 && near(first.bounds().height * 3, last.bounds().height));
+}
+
 TEST(aPanelCanSwitchWithoutPaintingTheHiddenPage) {
     struct Page : Widget {
         int paints = 0;

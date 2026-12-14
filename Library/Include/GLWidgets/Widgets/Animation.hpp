@@ -125,6 +125,9 @@ public:
 
     void setOnStep(std::function<void()> onStep) { onStep_ = std::move(onStep); }
     float value() const { return value_; }
+    // Sample the current clock without firing callbacks. A posted update may
+    // need the old trajectory before the scheduler steps this frame.
+    float sample() const;
     float target() const { return to_; }
     bool running() const { return scheduler_ != nullptr; }
 
@@ -137,6 +140,7 @@ public:
 
 private:
     friend class Scheduler;
+    float valueAt(TimePoint now) const;
     void step(TimePoint now);               // the scheduler's
     void stopRunning();
 

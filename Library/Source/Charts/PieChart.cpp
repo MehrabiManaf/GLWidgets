@@ -92,7 +92,9 @@ double PieChart::target(const PieSlice& slice, const std::string& key, bool hidd
 std::vector<PieChart::Item> PieChart::items(std::unordered_map<std::string, double>* leaves) const {
     std::vector<Item> out;
     std::vector<std::size_t> path;
-    const float t = progress_.value();
+    // Posted data arrives before this frame's animation step. When retargeting,
+    // sample elapsed time or continuous updates keep restarting at zero.
+    const float t = leaves ? progress_.sample() : progress_.value();
     others_.label = props_.others;
     const Color othersColor = style().text;
     // a slice without parts: eased from where it was

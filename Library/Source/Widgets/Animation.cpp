@@ -167,15 +167,21 @@ void Animation::set(float value) {
     value_ = from_ = to_ = value;
 }
 
+float Animation::sample() const {
+    return running() ? valueAt(scheduler_->now()) : value_;
+}
+
+float Animation::valueAt(TimePoint now) const {
+    if (now <= start_) return from_;
+    if (now - start_ >= duration_) return to_;
+    const float t = std::chrono::duration<float>(now - start_) / std::chrono::duration<float>(duration_);
+    return from_ + (to_ - from_) * ease(easing_, t);
+}
+
 void Animation::step(TimePoint now) {
     if (now < start_) return;
-    const float t = std::chrono::duration<float>(now - start_) / std::chrono::duration<float>(duration_);
-    if (t >= 1) {
-        value_ = to_;
-        stopRunning();
-    } else {
-        value_ = from_ + (to_ - from_) * ease(easing_, t);
-    }
+    value_ = valueAt(now);
+    if (now - start_ >= duration_) stopRunning();
     if (onStep_)
         onStep_();
 }
