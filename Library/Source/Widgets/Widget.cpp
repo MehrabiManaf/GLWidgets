@@ -174,6 +174,20 @@ Size Widget::maximumLayoutSize(Size available) const {
         upper(maximum.height, hint.height, minimum.height, verticalSizePolicy())};
 }
 
+void Widget::setFixedWidth(float width) {
+    width = std::max(0.0f, width);
+    setMinimumSize({width, minimumSize_.height});
+    setMaximumSize({width, maximumSize_.height});
+    setSizePolicy(SizePolicy::Fixed, verticalPolicy_);
+}
+
+void Widget::setFixedHeight(float height) {
+    height = std::max(0.0f, height);
+    setMinimumSize({minimumSize_.width, height});
+    setMaximumSize({maximumSize_.width, height});
+    setSizePolicy(horizontalPolicy_, SizePolicy::Fixed);
+}
+
 void Widget::setMinimumSize(Size size) {
     if (size != minimumSize_) {
         minimumSize_ = size;
@@ -247,6 +261,9 @@ Size Widget::measureEvenHidden(Size available) {
     measuredFor_ = available;
     measuredGeneration_ = r ? r->layoutGeneration() : 0;
     measureDirty_ = false;
+    // Wrap text and measure nested layouts at the width they can actually occupy.
+    available.width = std::min(available.width, maximumSize_.width);
+    available.height = std::min(available.height, maximumSize_.height);
     const Size inner{std::max(0.0f, available.width - padding_.horizontal()), std::max(0.0f, available.height - padding_.vertical())};
     const Size content = measureContent(inner);
     const Size size{content.width + padding_.horizontal(), content.height + padding_.vertical()};

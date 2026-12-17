@@ -160,3 +160,15 @@ TEST(aPanelThatIsNotExpandableStaysClosed) {
     p.panel->setExpandable(true, false);
     CHECK(p.panel->expanded() && near(p.height(), 138));
 }
+
+TEST(anExpandedPanelPassesItsExtraHeightToStretchingContent) {
+    CollapsiblePanel panel;
+    auto& body = panel.addContent(std::make_unique<Widget>());
+    body.setStretch(1);
+    panel.setExpanded(true, false);
+    const auto desired = panel.measure({320, 400});
+    panel.arrange({0, 0, 320, desired.height + 120});
+    CHECK(near(body.size().height, 120));
+    panel.arrange({0, 0, 320, desired.height + 30});
+    CHECK(near(body.size().height, 30));
+}

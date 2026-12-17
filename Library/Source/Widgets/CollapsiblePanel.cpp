@@ -240,7 +240,10 @@ void CollapsiblePanel::arrangeContent(const Rect& content) {
     // all of its content, at its height: what does not show yet is cut
     if (content_->visible()) {
         const float full = content_->measure({width, unbounded}).height;
-        content_->arrange({content.x, content.y + h, width, full});
+        // During the reveal keep the body at its natural height. Once open,
+        // give stretching rows any extra room allocated to the panel.
+        const float height = progress_.value() >= 1 ? std::max(0.0f, content.height - h) : full;
+        content_->arrange({content.x, content.y + h, width, height});
     }
 }
 

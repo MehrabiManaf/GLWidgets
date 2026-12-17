@@ -238,6 +238,9 @@ public:
     Insets margin() const { return margin_; }
     void setPadding(Insets padding);
     Insets padding() const { return padding_; }
+    // Fix one axis in logical pixels without changing the other. The size includes padding.
+    void setFixedWidth(float width);
+    void setFixedHeight(float height);
     void setMinimumSize(Size size);
     Size minimumSize() const { return minimumSize_; }
     // The least a layout or a splitter gives it: its minimum size, and for one made of parts that each need their room (a

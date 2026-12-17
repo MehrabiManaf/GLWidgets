@@ -371,3 +371,25 @@ TEST(onlyWhatChangedIsLaidOutAndOnlyWhatShowsIsPainted) {
     root.paint(list2);
     CHECK(items[30]->painted == 1 && items[0]->painted == 0 && items[99]->painted == 0);
 }
+
+TEST(fixingOneDimensionKeepsTheOtherAndMeasuresWithinTheFixedWidth) {
+    struct Probe final : Widget {
+        Size measured{};
+        Size measureContent(Size room) override {
+            measured = room;
+            return {100, 60};
+        }
+    };
+    Probe view;
+    view.setSizePolicy(SizePolicy::Expanding, SizePolicy::Preferred);
+    view.setPadding(Insets::all(5));
+    view.setFixedWidth(80);
+    const auto natural = view.measure({300, 200});
+    CHECK(natural.width == 80 && natural.height == 70 && view.measured.width == 70);
+    CHECK(view.horizontalSizePolicy() == SizePolicy::Fixed && view.verticalSizePolicy() == SizePolicy::Preferred);
+    view.setFixedHeight(40);
+    view.setFixedWidth(160);
+    const auto fixed = view.measure({300, 200});
+    CHECK(fixed.width == 160 && fixed.height == 40);
+    CHECK(view.minimumLayoutSize() == fixed && view.maximumLayoutSize() == fixed);
+}
