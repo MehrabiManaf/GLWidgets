@@ -17,6 +17,7 @@
 #include <GLWidgets/Charts/Chart.hpp>
 #include <GLWidgets/Export.hpp>
 
+#include <deque>
 #include <functional>
 #include <optional>
 #include <span>
@@ -41,6 +42,8 @@ public:
     struct Props {
         LocalizedText title;
         int depth = 2;                  // the levels shown at once under the node zoomed into
+        std::size_t top = 0;            // largest children per parent, zero shows all
+        LocalizedText others = "Others";
     };
 
     TreeMap();
@@ -51,6 +54,8 @@ public:
     void setRoot(TreeMapNode root);
     const TreeMapNode& root() const { return root_; }
     void setDepth(int depth);
+    void setTop(std::size_t top);
+    static constexpr std::size_t othersIndex = static_cast<std::size_t>(-1);
 
     // The node that fills it, as the places of the nodes on the way to it from the root (empty: the root).
     void setFocus(std::vector<std::size_t> path);
@@ -83,6 +88,7 @@ private:
         int level = 0;                  // 0: a child of the node zoomed into
         bool parent = false;            // its children shown in it
         const TreeMapNode* node = nullptr;
+        double value = 0, parentTotal = 0;
     };
     const TreeMapNode* nodeOf(std::span<const std::size_t> path) const;
     struct Packing {
@@ -91,6 +97,7 @@ private:
     };
     using Packings = std::unordered_map<std::string, Packing>;
     Packings packings_;
+    std::deque<TreeMapNode> others_; // stable addresses for the aggregate tiles
     // Its tiles laid out in `area`, for the node of `path` and the levels under it.
     void layOut(const TreeMapNode& node, std::vector<std::size_t>& path, const std::string& key, Rect area, int level,
                 Color color, const Packings& previous);

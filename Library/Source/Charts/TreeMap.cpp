@@ -125,6 +125,12 @@ void TreeMap::setRoot(TreeMapNode root) {
     changed(tiles_.empty() ? Motion::Immediate : Motion::Data, valid);
 }
 
+void TreeMap::setTop(std::size_t top) {
+    if (props_.top == top) return;
+    props_.top = top;
+    changed(tiles_.empty() ? Motion::Immediate : Motion::Data, focus_.size());
+}
+
 void TreeMap::setDepth(int depth) {
     depth = std::max(1, depth);
     if (props_.depth == depth) return;
@@ -218,6 +224,23 @@ void TreeMap::layOut(const TreeMapNode& node, std::vector<std::size_t>& path, co
         if (totals[i] > 0)
             order.push_back(i);
     }
+    // Aggregate only in the drawing. Real paths, totals and programmatic focus stay intact.
+    const TreeMapNode* aggregate = nullptr;
+    if (props_.top && order.size() > 1 && props_.top < order.size() - 1) {
+        const auto split = order.begin() + static_cast<std::ptrdiff_t>(props_.top);
+        std::partial_sort(order.begin(), split, order.end(), [&](auto a, auto b) {
+            return totals[a] == totals[b] ? a < b : totals[a] > totals[b];
+        });
+        double sum = 0;
+        for (auto it = split; it != order.end(); ++it) {
+            sum += totals[*it];
+            totals[*it] = 0;
+        }
+        order.resize(props_.top);
+        order.push_back(totals.size());
+        totals.push_back(sum);
+        aggregate = &others_.emplace_back(TreeMapNode{props_.others, sum, style().text, {}});
+    }
     const auto old = previous.find(key);
     if (old != previous.end() && old->second.order.size() == order.size() && !old->second.rows.empty() &&
         old->second.rows.back().first == order.size() &&
@@ -229,12 +252,14 @@ void TreeMap::layOut(const TreeMapNode& node, std::vector<std::size_t>& path, co
     std::vector<double> values;
     for (std::size_t i : order)
         values.push_back(totals[i]);
+    const double parentTotal = std::accumulate(values.begin(), values.end(), 0.0);
     const std::vector<Rect> rects = squarify(values, area, packing.rows);
     const ChartStyle& s = style();
     const float header = headerHeight();
     for (std::size_t k = 0; k < order.size(); ++k) {
         const std::size_t index = order[k];
-        const TreeMapNode& child = node.children[index];
+        const bool merged = index == node.children.size();
+        const TreeMapNode& child = merged ? *aggregate : node.children[index];
         // a gap between tiles: half of it on each side
         const Rect& r0 = rects[k];
         const float g = std::min({s.gap / 2, r0.width / 4, r0.height / 4});
@@ -253,10 +278,10 @@ void TreeMap::layOut(const TreeMapNode& node, std::vector<std::size_t>& path, co
         }
         std::string childKey = key;
         childKey += '\x1f';
-        childKey += child.label.source.empty() ? "#" + std::to_string(index) : translate(child.label);
-        path.push_back(index);
+        childKey += merged ? "\x1e" : child.label.source.empty() ? "#" + std::to_string(index) : translate(child.label);
+        path.push_back(merged ? othersIndex : index);
         const bool parent = !child.children.empty() && level + 1 < props_.depth && r.width > 48 && r.height > header + 24;
-        tiles_.push_back({childKey, path, r, c, level, parent, &child});
+        tiles_.push_back({childKey, path, r, c, level, parent, &child, totals[index], parentTotal});
         if (parent)
             layOut(child, path, childKey, {r.x + inset, r.y + header, r.width - 2 * inset, r.height - header - inset}, level + 1, c, previous);
         path.pop_back();
@@ -277,11 +302,24 @@ void TreeMap::paint(PaintContext& context) {
         float x = 0;
         const TreeMapNode* node = &root_;
         for (std::size_t depth = 0; depth <= focus_.size(); ++depth) {
-            std::string name = node->label.source.empty() ? std::string("\xE2\x8C\x82") : translate(node->label);     // ⌂
-            const Size size = textSize(name);
+            const bool home = node->label.source.empty();
+            const std::string name = home ? std::string{} : translate(node->label);
+            const Size size = home ? Size{s.fontSize, s.fontSize} : textSize(name);
             const Rect rect{rtl ? area.right() - x - size.width : area.x + x, area.y, size.width, header};
             const bool last = depth == focus_.size();
-            drawText(context, name, {rect.x, rect.y + header / 2}, last ? s.title : s.text, 0, {0, 0.5f});
+            const Color ink = last ? s.title : s.text;
+            if (home) {
+                // Draw the home mark without loading a system font for one missing glyph.
+                const Point c = rect.center();
+                const float r = size.width * 0.46f, w = r * 0.74f;
+                const Point roof[] = {{c.x - r, c.y}, {c.x, c.y - r}, {c.x + r, c.y}};
+                const Point walls[] = {{c.x - w, c.y}, {c.x - w, c.y + w}, {c.x + w, c.y + w}, {c.x + w, c.y}};
+                p.drawPolyline(roof, 1.5f, ink);
+                p.drawPolyline(walls, 1.5f, ink);
+                p.drawLine(c, {c.x, c.y + w}, 1.5f, ink);
+            } else {
+                drawText(context, name, {rect.x, rect.y + header / 2}, ink, 0, {0, 0.5f});
+            }
             if (!last) {
                 crumbs_.push_back({rect.inflated(3), depth});
                 // (a text's spaces at its ends are not measured: apart by hand)
@@ -336,6 +374,7 @@ void TreeMap::paint(PaintContext& context) {
             key += on->label.source.empty() ? "#" + std::to_string(focus_[depth]) : translate(on->label);
         }
         tiles_.clear();
+        others_.clear();
         std::vector<std::size_t> path = focus_;
         Packings previous;
         if (fastData && area == laidOutIn_) previous.swap(packings_);
@@ -391,7 +430,7 @@ void TreeMap::paint(PaintContext& context) {
                 p.pushClip(r);
                 drawText(context, name, {rtl ? r.right() - pad : r.x + pad, r.y + header / 2}, withAlpha(s.title, s.title.a * shown), 0,
                          {rtl ? 1.0f : 0.0f, 0.5f});
-                const std::string value = format(t.node->total());
+                const std::string value = format(t.value);
                 const float valueWidth = textSize(value).width;
                 if (const float also = std::min(shown, eased(t, [&](const Rect& at) { return size.width + valueWidth + 4 * pad <= at.width; }));
                     also > 0)
@@ -418,7 +457,7 @@ void TreeMap::paint(PaintContext& context) {
             p.pushClip(r);
             const float x = rtl ? r.right() - pad : r.x + pad;
             drawText(context, name, {x, r.y + pad - 2}, withAlpha(ink, ink.a * shown), 0, {rtl ? 1.0f : 0.0f, 0});
-            const std::string value = format(t.node->total());
+            const std::string value = format(t.value);
             const Size vs = textSize(value);
             const float also = std::min(
                 shown, eased(t, [&](const Rect& at) { return vs.width + 2 * pad <= at.width && size.height + vs.height + pad <= at.height; }));
@@ -465,16 +504,15 @@ void TreeMap::paint(PaintContext& context) {
         std::string title;
         const TreeMapNode* node = &root_;
         for (std::size_t i = 0; i < t.path.size(); ++i) {
-            node = &node->children[t.path[i]];
+            node = t.path[i] == othersIndex ? t.node : &node->children[t.path[i]];
             if (i >= focus_.size() || i + 1 == t.path.size()) {
                 if (!title.empty())
                     title += separator;
                 title += translate(node->label);
             }
         }
-        const TreeMapNode* parent = nodeOf(std::span(t.path).first(t.path.size() - 1));
-        const double whole = parent ? parent->total() : 0;
-        const double value = t.node->total();
+        const double whole = t.parentTotal;
+        const double value = t.value;
         const ToolTipRow row{t.color, format(value), whole > 0 ? formatNumber(value / whole * 100, 1) + "%" : std::string()};
         paintToolTip(context, *mouse_, title, std::span(&row, 1));
     }
@@ -541,7 +579,7 @@ void TreeMap::onMouse(MouseEvent& event) {
                 setFocus(*top);
             } else if (onLeafClicked_) {
                 const auto path = nodeAt(at);
-                onLeafClicked_(*path);
+                if (path && path->back() != othersIndex) onLeafClicked_(*path);
             }
             event.handled = true;
         }

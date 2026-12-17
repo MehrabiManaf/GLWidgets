@@ -144,15 +144,17 @@ struct Application::Impl final : DockingHost {
 
     explicit Impl(Application& app) : app(app) {}
 
-    // `theme` shown by every window
+    // Windows with a fixed theme keep their own context.
     void applyTheme(const Theme& theme) {
         context->theme = theme;
         for (const auto& w : opened) {
+            if (w->localContext_) continue;
             w->roundCorners();
             w->applyDockOpacity();
             w->root_.styleChanged();
         }
         for (const auto& w : popups) {
+            if (w->localContext_) continue;
             w->roundCorners();
             w->applyPopupOpacity();
             w->root_.styleChanged();
@@ -217,7 +219,7 @@ struct Application::Impl final : DockingHost {
             bool dimmed = false;
             for (const auto& p : popups)
                 dimmed = dimmed || (p->modal_ && !p->closing_ && &p->base() == w.get());
-            w->root_.setOverlay(dimmed ? std::optional<Color>(context->theme.dialog.scrim) : std::nullopt);
+            w->root_.setOverlay(dimmed ? std::optional<Color>(w->root_.context().theme.dialog.scrim) : std::nullopt);
         }
     }
 
@@ -384,7 +386,7 @@ struct Application::Impl final : DockingHost {
         rhi::Texture* depthTexture = depth ? w.offscreenDepth_.get() : nullptr;
         const float scale = w.root_.scale();
         const rhi::Texture* backdrop = w.backdrop_.get();
-        commands.beginTexturePass(*w.offscreen_, context->theme.palette.window, depthTexture, true);
+        commands.beginTexturePass(*w.offscreen_, w.root_.context().theme.palette.window, depthTexture, true);
         std::size_t from = 0;
         for (const std::size_t at : captures) {
             renderer->draw(commands, w.list_, w.buffers_, format, size, scale, depth, from, at, backdrop);
@@ -423,8 +425,6 @@ struct Application::Impl final : DockingHost {
     // window is shown or resized): it stays to be drawn.
     bool draw(const std::vector<Window*>& which) {
         inFrame = true;
-        renderer->setLighting(context->theme.lighting);     // what lights reliefs (a style's that has them)
-        renderer->setEnvironment({.exposure = 1, .dark = context->theme.isDark()});       // ... and bricks
         for (Window* w : which) {
             w->root_.paint(w->list_);       // paint fills the glyph atlas: before the atlas goes to the GPU
             w->keepLeast();                 // (laid out by then)
@@ -443,6 +443,9 @@ struct Application::Impl final : DockingHost {
         bool all = true;
         std::vector<Window*> saving;        // saveImage: drawn into their texture, read back after
         for (Window* w : which) {
+            const Theme& theme = w->root_.context().theme;
+            renderer->setLighting(theme.lighting);
+            renderer->setEnvironment({.exposure = 1, .dark = theme.isDark()});
             renderer->upload(*commands, w->list_, w->buffers_);
             // a depth buffer only for bricks that may pass through one another (falling into their places)
             const bool depth = w->list_.depth && !w->list_.sceneVertices.empty();
@@ -461,7 +464,7 @@ struct Application::Impl final : DockingHost {
                 }
                 continue;
             }
-            if (const auto size = commands->beginSurfacePass(*w->surface_, context->theme.palette.window, depth)) {
+            if (const auto size = commands->beginSurfacePass(*w->surface_, theme.palette.window, depth)) {
                 renderer->draw(*commands, w->list_, w->buffers_, w->surface_->format(), *size, w->root_.scale(), depth);
                 commands->endPass();
             } else {
@@ -857,8 +860,11 @@ DockingHost::~DockingHost() = default;
 
 Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<Widget> content, Window* owner, bool overlay,
                bool focus)
-    : app_(app), root_(*app.impl_->context, this), owner_(owner) {
+    : app_(app), localContext_(options.theme ? std::make_shared<UiContext>(*app.impl_->context) :
+                                owner ? owner->localContext_ : nullptr),
+      root_(localContext_ ? *localContext_ : *app.impl_->context, this), owner_(owner) {
     Application::Impl& impl = *app.impl_;
+    if (options.theme) localContext_->theme = *options.theme;
     if (const auto* dock = dynamic_cast<const DockArea*>(content.get()))
         floatingDock_ = dock->floating();
     title_ = options.title;
@@ -898,7 +904,7 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
 }
 
 Window::Window(Application& app, PopupRequest request, Window& parent)
-    : app_(app), root_(*app.impl_->context, this), owner_(&parent), popup_(true), tooltip_(request.tooltip), modal_(request.modal),
+    : app_(app), localContext_(parent.localContext_), root_(parent.root_.context(), this), owner_(&parent), popup_(true), tooltip_(request.tooltip), modal_(request.modal),
       popupRadius_(request.windowRadius) {
     Application::Impl& impl = *app.impl_;
     const bool rtl = parent.root_.rightToLeft();
@@ -920,7 +926,7 @@ Window::Window(Application& app, PopupRequest request, Window& parent)
     roundCorners();
     // it comes in: faded in, sliding a little out of its anchor (down from what it opens under, up when it went above,
     // across from a menu beside it, up into the middle for a dialog); a tooltip only fades
-    const UiContext& ui = *impl.context;
+    const UiContext& ui = root_.context();
     if (ui.scheduler && ui.scheduler->animationsEnabled()) {
         // or (a style's) rising into its window, or landing in it
         entranceKind_ = request.modal ? ui.theme.motion.dialogEntrance : ui.theme.motion.popupEntrance;
@@ -964,7 +970,7 @@ Window::Window(Application& app, PopupRequest request, Window& parent)
 }
 
 void Window::applyDockOpacity() {
-    const Theme& theme = app_.impl_->context->theme;
+    const Theme& theme = root_.context().theme;
     const float resting = floatingDock_ ? theme.dock.floatingOpacity : theme.frame.windowOpacity;
     window_->setOpacity(std::clamp(std::min(resting, dockDragOpacity_), 0.0f, 1.0f));
     window_->setBackdropBlur(theme.frame.blurBehind && resting < 1 && dockDragOpacity_ > 0);
@@ -974,7 +980,7 @@ void Window::applyDockOpacity() {
 void Window::roundCorners() {
     // a popup's window rounded as the theme says, where the system rounds it; what draws its edge follows. A window's too
     // (the system squares it while it is maximized or snapped)
-    const WindowFrameStyle& frame = app_.impl_->context->theme.frame;
+    const WindowFrameStyle& frame = root_.context().theme.frame;
     if (!popup_) {
         window_->setCornerRadius(frame.windowRadius);
         return;
@@ -987,7 +993,7 @@ void Window::roundCorners() {
 void Window::applyPopupOpacity() {
     const float shown = entrance_.value();
     const float fade = entranceKind_ == PopupEntrance::Slide ? shown : std::min(1.0f, shown * 4);
-    const auto& frame = app_.impl_->context->theme.frame;
+    const auto& frame = root_.context().theme.frame;
     window_->setOpacity(fade * std::clamp(frame.popupOpacity, 0.0f, 1.0f));
     window_->setBackdropBlur(frame.blurBehind && frame.popupOpacity < 1 && fade >= 1);
     root_.invalidatePaint();

@@ -78,6 +78,25 @@ TEST(selectionIsReplaced) {
     CHECK(f.edit->caret() == 3 && f.edit->anchor() == 3);
 }
 
+TEST(maskedEditsKeepGraphemeOffsetsAndDoNotCopySecrets) {
+    for (auto mode : {LineEdit::EchoMode::Password, LineEdit::EchoMode::NoEcho}) {
+        Field f("a\u0301\u0633");
+        f.edit->setEchoMode(mode);
+        f.key(Key::Left);
+        CHECK(f.edit->caret() == 3);
+        f.key(Key::Backspace);
+        CHECK(f.edit->text() == "\u0633");
+        f.edit->selectAll();
+        f.host.clipboard = "unchanged";
+        f.key(Key::C, platform::shortcutModifier);
+        f.key(Key::X, platform::shortcutModifier);
+        CHECK(f.host.clipboard == "unchanged");
+        CHECK(f.edit->text() == "\u0633");
+        f.key(Key::Enter);
+        CHECK(f.submitted == "\u0633");
+    }
+}
+
 TEST(clipboard) {
     Field f("one two");
     f.key(Key::A, platform::shortcutModifier);

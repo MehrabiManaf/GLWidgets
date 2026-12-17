@@ -624,7 +624,73 @@ TEST(aLivePieRetargetsNestedSlicesBeforeTheAnimationStep) {
     tests::testScheduler().setAnimationsEnabled(false);
 }
 
+TEST(aPieCanDrillIntoACulledBranchAndRebuildItsLegend) {
+    class Probe final : public PieChart {
+    public:
+        std::size_t legendSize() const { return legendItems().size(); }
+    };
+    Shown<Probe> c;
+    c.chart->setLegendVisible(false);
+    c.chart->setRings(1);
+    c.chart->setSlices({leaf("large", 1e8), group("small", {leaf("a", 3), leaf("b", 2), leaf("c", 1)}), leaf("other", 1)});
+    c.paint();
+    CHECK(c.chart->legendSize() == 3 && c.chart->shownValue(1) == 6);
+    c.chart->setFocus({1});
+    c.paint();
+    CHECK(c.chart->legendSize() == 3 && c.chart->sliceAt({410, 200}) == 0);
+    c.chart->setTop(1);
+    c.paint();
+    CHECK(c.chart->legendSize() == 2 && c.chart->shownValue(PieChart::othersIndex) == 3);
+    c.chart->setSliceVisible(PieChart::othersIndex, false);
+    CHECK(c.chart->shownValue(PieChart::othersIndex) == 0 && c.chart->shownValue(0) == 3);
+    c.chart->setSliceVisible(PieChart::othersIndex, true);
+    c.chart->setTop(0);
+    c.chart->setSliceVisible(1, false);
+    CHECK(c.chart->zoomOut());
+    c.paint();
+    CHECK(c.chart->shownValue(1) == 4 && c.chart->legendSize() == 3);
+}
+
+TEST(aPieRetainsAnimatedLeafValuesAcrossRegroupingAndReordering) {
+    using namespace std::chrono_literals;
+    tests::testScheduler().setAnimationsEnabled(true);
+    {
+        Shown<PieChart> c(PieChart::Props{.top = 1});
+        auto a = leaf("same", 1);
+        auto b = leaf("same", 2);
+        auto d = leaf("same", 4);
+        a.id = "a";
+        b.id = "b";
+        d.id = "d";
+        c.chart->setSlices({a, b, d});
+        tests::advance(1s);
+        CHECK(c.chart->shownValue(2) == 4 && c.chart->shownValue(PieChart::othersIndex) == 3);
+        b.value = 10;
+        c.chart->setSlices({b, d, a});
+        CHECK(c.chart->shownValue(0) == 2 && c.chart->shownValue(PieChart::othersIndex) == 5);
+        tests::advance(1s);
+        CHECK(c.chart->shownValue(0) == 10);
+        c.chart->setTop(0);
+        CHECK(c.chart->shownValue(1) == 4 && c.chart->shownValue(2) == 1);
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
 // ---- treemaps ----
+
+TEST(aTreeMapGroupsSmallTilesWithoutChangingSourcePaths) {
+    Shown<TreeMap> c(TreeMap::Props{.top = 1});
+    c.chart->setRoot({.children = {{.label = "a", .value = 3}, {.label = "b", .value = 5}, {.label = "c", .value = 2}}});
+    c.paint();
+    const auto rect = [&](std::size_t index) { return c.chart->tileRect(std::vector<std::size_t>{index}); };
+    CHECK(c.chart->root().total() == 10 && c.chart->root().children.size() == 3);
+    CHECK(rect(1) && !rect(0) && !rect(2));
+    const auto others = rect(TreeMap::othersIndex);
+    CHECK(others && near(others->width * others->height / (rect(1)->width * rect(1)->height), 1, 0.03));
+    c.chart->setTop(0);
+    c.paint();
+    CHECK(!rect(TreeMap::othersIndex) && rect(0) && rect(1) && rect(2));
+}
 
 TEST(aTreeMapsTilesAreAsLargeAsTheirValues) {
     Shown<TreeMap> c(TreeMap::Props{.depth = 1});
@@ -925,6 +991,27 @@ TEST(aSliceOfAPieIsARingRelief) {
         p.fillArcRelief({200, 200}, 60, 100, -1.5708f, 1.0f, 1, 1.5f, 2, {1, 0, 0, 1}, 3);
     }
     CHECK(list.vertices.size() == 4 && list.vertices[0].border == 2 + 256 * 24);
+}
+
+TEST(aNearlyCompletePieRingClosesOnlyWhenTheRemainderCannotBeDrawn) {
+    Shown<PieChart> c(PieChart::Props{.hole = 0.2f});
+    c.chart->setLegendVisible(false);
+    const auto load = [&](double small) {
+        c.chart->setSlices({group("folder", {group("vm", {leaf("disk", 99993), leaf("logs", small)})})});
+        c.paint();
+    };
+    // Just before twelve o'clock, in the missing 0.007% of the outer ring.
+    const Point seam{299.97f, 40};
+    load(7);
+    CHECK(c.chart->nodeAt(seam) == std::optional(std::vector<std::size_t>{0, 0, 0}));
+    c.chart->setFocus({0});
+    c.paint();
+    CHECK(c.chart->nodeAt(seam) == std::optional(std::vector<std::size_t>{0, 0, 0}));
+    c.chart->setFocus({0, 0});
+    c.paint();
+    CHECK(c.chart->sliceAt(seam) == 0 && c.chart->shownValue(1) == 7);
+    load(1000);
+    CHECK(c.chart->sliceAt(seam) == 1 && c.chart->shownValue(1) == 1000);
 }
 
 TEST(aPieChartsPartsAreRingsFurtherOut) {

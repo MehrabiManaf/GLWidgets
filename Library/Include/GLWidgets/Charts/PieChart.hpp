@@ -28,7 +28,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
+#include <set>
 #include <vector>
 
 namespace glw {
@@ -128,23 +128,36 @@ private:
     // The parts of the slice at `path` (the top slices for an empty one); none when it is not there.
     const std::vector<PieSlice>* partsOf(std::span<const std::size_t> path) const;
     std::string keyOf(std::span<const std::size_t> path) const;
-    double target(const PieSlice& slice, const std::string& key, bool hidden) const;
-    // The slices as they show now, the parents before their parts; each one without parts's value as it shows into
-    // `leaves` (those in the others' slice too).
-    std::vector<Item> items(std::unordered_map<std::string, double>* leaves = nullptr) const;
+    // The endpoints of a data transition. A group's animated sum is the sum of
+    // its children's interpolations, so a frame never needs to visit its leaves.
+    struct Sector {
+        const PieSlice* slice = nullptr;
+        std::size_t index = 0;
+        double before = 0, after = 0;
+        int levels = 0;
+        std::vector<Sector> children;
+        double value(float t) const { return t >= 1 ? after : before + (after - before) * t; }
+    };
+    struct View {
+        const Sector* node;
+        double start;                   // absolute value before this group
+        Color color;
+    };
+    Sector layout_;
+    void build(Sector& group, const std::vector<PieSlice>& parts, const Sector* previous, float t);
+    void applyHidden(Sector& group, const std::string& prefix, bool hidden);
+    Color sectorColor(const Sector& sector, Color parent, bool firstRing) const;
+    View focusedView(float t) const;
     // What shows now kept as where it eases from, before a change; then eased to what changed.
-    void snapshot();
     void eased();
-    int ringsUnder(const std::vector<PieSlice>& parts) const;
     std::string format(double value) const;
     std::string pathText(std::span<const std::size_t> path) const;
 
     Props props_;
     std::vector<PieSlice> slices_;
-    std::unordered_set<std::string> hidden_;            // keys
-    mutable PieSlice others_;                           // what the others' slices show (their label)
+    std::set<std::string> hidden_;                      // ordered for subtree prefix queries
+    PieSlice others_;                                   // what the others' slices show (their label)
     mutable std::vector<std::string> legendKeys_;       // what its legend's items are
-    std::unordered_map<std::string, double> from_;      // the shown values of the slices without parts, eased from
     Animation progress_;
     // zooming: the part of the top's turn shown and the ring the focus's parts are in, eased between
     std::vector<std::size_t> focus_;

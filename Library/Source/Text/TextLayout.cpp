@@ -92,13 +92,29 @@ struct TextLayout::Data {
 
 // ---- layout ----
 
-void TextLayout::Data::layout() {
-    GLW_EXPECTS(!style.fonts.empty() && style.fonts.front() != nullptr && style.size > 0);
+static void initializeBreaks() {
     static std::once_flag unibreakInitialized;
     std::call_once(unibreakInitialized, [] {
         init_linebreak();
         init_graphemebreak();
     });
+}
+
+std::vector<std::size_t> graphemeOffsets(std::string_view text) {
+    initializeBreaks();
+    std::vector<std::size_t> result{0};
+    if (text.empty()) return result;
+    std::vector<char> breaks(text.size());
+    set_graphemebreaks_utf8(reinterpret_cast<const utf8_t*>(text.data()), text.size(), nullptr, breaks.data());
+    for (std::size_t i = 1; i < text.size(); ++i)
+        if (breaks[i - 1] == GRAPHEMEBREAK_BREAK) result.push_back(i);
+    result.push_back(text.size());
+    return result;
+}
+
+void TextLayout::Data::layout() {
+    GLW_EXPECTS(!style.fonts.empty() && style.fonts.front() != nullptr && style.size > 0);
+    initializeBreaks();
 
     const std::size_t n = text.size();
     const auto* utf8 = reinterpret_cast<const utf8_t*>(text.data());

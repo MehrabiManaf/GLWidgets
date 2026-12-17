@@ -136,6 +136,11 @@ float ringSector(float2 p, float2 radii, float sides, float corner) {
     float d2 = dot(p, down) + inset;
     bool narrow = angle <= 1.5707963;
     float side = ring ? -1e6 : (narrow ? max(d1, d2) : min(d1, d2));
+    // The sides are rays. Behind their common origin the nearest point is
+    // the center, not the extension of a side through a wide sector.
+    if (!narrow && dot(float2(p.x, abs(p.y)), float2(up.y, -up.x)) < 0.0) {
+        side = inset - len;
+    }
     float r = ring ? 0.0 : min(corner, 0.5 * (radii.y - radii.x));
     r = max(0.0, narrow ? min(r, len * sin(angle) - inset) : r);
     float2 q = float2(arcs, side) + r;

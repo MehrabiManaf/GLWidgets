@@ -7,6 +7,8 @@
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
+#include "Text/Utf8.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -58,7 +60,8 @@ LineEdit::LineEdit(Props props)
       onChanged_(std::move(props.onChanged)),
       onSubmit_(std::move(props.onSubmit)),
       style_(std::move(props.style)),
-      accepts_(std::move(props.accepts)) {
+      accepts_(std::move(props.accepts)),
+      echoMode_(props.echoMode) {
     setFocusable(true);
     setCursor(platform::Cursor::Text);
     setAlignment(Alignment::Stretch, Alignment::Center);
@@ -143,14 +146,41 @@ void LineEdit::onLanguageChanged() {
 
 // ---- layout ----
 
-std::string LineEdit::shown() const {
-    if (composition_.empty())
-        return text_;
-    return text_.substr(0, caret_) + composition_ + text_.substr(caret_);
+void LineEdit::setEchoMode(EchoMode mode) {
+    if (echoMode_ == mode) return;
+    echoMode_ = mode;
+    changed();
+}
+
+static constexpr std::string_view maskGlyph = "\u2022";
+
+std::string LineEdit::shown() {
+    auto raw = composition_.empty() ? text_ : text_.substr(0, caret_) + composition_ + text_.substr(caret_);
+    if (echoMode_ == EchoMode::Normal) return raw;
+    // Keep UTF-8 selection offsets in the original text. Only masked glyphs reach the renderer.
+    maskOffsets_ = text::graphemeOffsets(raw);
+    std::string masked;
+    if (echoMode_ == EchoMode::Password)
+        for (std::size_t i = 1; i < maskOffsets_.size(); ++i) masked += maskGlyph;
+    return masked;
+}
+
+std::size_t LineEdit::displayOffset(std::size_t raw) const {
+    if (echoMode_ == EchoMode::Normal) return raw;
+    if (echoMode_ == EchoMode::NoEcho) return 0;
+    return std::size_t(std::lower_bound(maskOffsets_.begin(), maskOffsets_.end(), raw) - maskOffsets_.begin()) * maskGlyph.size();
 }
 
 std::size_t LineEdit::shownOffset(std::size_t offset) const {
-    return offset <= caret_ ? offset : offset + composition_.size();
+    return displayOffset(offset <= caret_ ? offset : offset + composition_.size());
+}
+
+std::size_t LineEdit::adjacent(std::size_t offset, bool forward) const {
+    if (echoMode_ == EchoMode::Normal)
+        return forward ? layout_->nextOffset(offset) : layout_->previousOffset(offset);
+    auto it = std::lower_bound(maskOffsets_.begin(), maskOffsets_.end(), offset);
+    if (forward) return it == maskOffsets_.end() || ++it == maskOffsets_.end() ? text_.size() : *it;
+    return it == maskOffsets_.begin() ? 0 : *std::prev(it);
 }
 
 const text::TextLayout* LineEdit::textLayout() {
@@ -227,7 +257,7 @@ void LineEdit::scrollToCaret() {
         scroll_ = 0;
         return;
     }
-    const float x = layout->caret(shownOffset(caret_) + codePointBytes(composition_, compositionCursor_)).top.x;
+    const float x = layout->caret(displayOffset(caret_ + codePointBytes(composition_, compositionCursor_))).top.x;
     if (x - scroll_ < 0)
         scroll_ = x;
     else if (x - scroll_ > room - 1)
@@ -240,6 +270,8 @@ std::size_t LineEdit::offsetAt(Point local) {
     if (!layout)
         return caret_;
     std::size_t hit = layout->hitTest(local - textOrigin());
+    if (echoMode_ == EchoMode::NoEcho) return text_.size();
+    if (echoMode_ == EchoMode::Password) hit = maskOffsets_[hit / maskGlyph.size()];
     // an offset of the shown text in the text: the composition is one place, the caret
     if (!composition_.empty() && hit > caret_)
         hit = hit <= caret_ + composition_.size() ? caret_ : hit - composition_.size();
@@ -287,6 +319,7 @@ std::size_t LineEdit::visualNeighbour(bool right) {
     const text::TextLayout* layout = textLayout();
     if (!layout)
         return caret_;
+    if (echoMode_ != EchoMode::Normal) return adjacent(caret_, right);
     // the caret position nearest on that side of the screen, wherever it is in the text (directions mix)
     const float x = layout->caret(caret_).top.x;
     std::size_t best = caret_;
@@ -306,6 +339,7 @@ std::size_t LineEdit::visualNeighbour(bool right) {
 std::size_t LineEdit::wordBoundary(bool forward) const {
     if (!layout_)
         return caret_;
+    if (echoMode_ != EchoMode::Normal) return forward ? text_.size() : 0;
     const text::TextLayout& layout = *layout_;
     std::size_t o = caret_;
     if (forward) {
@@ -391,7 +425,7 @@ void LineEdit::onKey(KeyEvent& event) {
             moveTo(wordBoundary(right != rtlText), shift);
         } else if (from != to && !shift) {
             // a selection collapses to its side on the screen
-            const float a = layout->caret(from).top.x, b = layout->caret(to).top.x;
+            const float a = layout->caret(shownOffset(from)).top.x, b = layout->caret(shownOffset(to)).top.x;
             moveTo(right == (a > b) ? from : to, false);
         } else {
             moveTo(visualNeighbour(right), shift);
@@ -406,7 +440,7 @@ void LineEdit::onKey(KeyEvent& event) {
             replaceSelection({});
         } else {
             const bool back = event.key == Key::Backspace;
-            const std::size_t other = byWord ? wordBoundary(!back) : back ? layout->previousOffset(caret_) : layout->nextOffset(caret_);
+            const std::size_t other = byWord ? wordBoundary(!back) : adjacent(caret_, !back);
             if (other == caret_)
                 return;
             anchor_ = other;
@@ -431,7 +465,7 @@ void LineEdit::onKey(KeyEvent& event) {
             selectAll();
         else if (event.key == Key::V && host)
             replaceSelection(oneLine(host->clipboardText()));
-        else if (from != to && host) {
+        else if (from != to && host && echoMode_ == EchoMode::Normal) {
             host->setClipboardText(text_.substr(from, to - from));
             if (event.key == Key::X)
                 replaceSelection({});
@@ -523,11 +557,11 @@ void LineEdit::paint(PaintContext& context) {
     context.drawText(*layout, letters, textColor);
     // the composition, not typed yet: underlined
     if (!composition_.empty()) {
-        for (const Rect& c : layout->selectionRects(caret_, caret_ + composition_.size()))
+        for (const Rect& c : layout->selectionRects(displayOffset(caret_), displayOffset(caret_ + composition_.size())))
             p.drawLine({letters.x + c.x, letters.y + c.bottom() - 2}, {letters.x + c.right(), letters.y + c.bottom() - 2}, 1, textColor);
     }
     if (hasFocus() && caretShown_) {
-        const text::TextLayout::Caret caret = layout->caret(shownOffset(caret_) + codePointBytes(composition_, compositionCursor_));
+        const text::TextLayout::Caret caret = layout->caret(displayOffset(caret_ + codePointBytes(composition_, compositionCursor_)));
         p.fillRect({origin.x + caret.top.x - 0.75f, origin.y + caret.top.y, 1.5f, caret.height}, s.caret);
     }
     p.popClip();

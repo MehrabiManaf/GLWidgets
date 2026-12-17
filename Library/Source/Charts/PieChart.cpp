@@ -79,134 +79,144 @@ std::string PieChart::keyOf(std::span<const std::size_t> path) const {
     return key;
 }
 
-double PieChart::target(const PieSlice& slice, const std::string& key, bool hidden) const {
-    hidden = hidden || hidden_.contains(key);
-    if (slice.children.empty())
-        return hidden ? 0.0 : std::max(0.0, slice.value);
-    double sum = 0;
-    for (std::size_t i = 0; i < slice.children.size(); ++i)
-        sum += target(slice.children[i], key + between + part(slice.children[i], i), hidden);
-    return sum;
-}
-
-std::vector<PieChart::Item> PieChart::items(std::unordered_map<std::string, double>* leaves) const {
-    std::vector<Item> out;
-    std::vector<std::size_t> path;
-    // Posted data arrives before this frame's animation step. When retargeting,
-    // sample elapsed time or continuous updates keep restarting at zero.
-    const float t = leaves ? progress_.sample() : progress_.value();
-    others_.label = props_.others;
-    const Color othersColor = style().text;
-    // a slice without parts: eased from where it was
-    const auto leaf = [&](const PieSlice& slice, const std::string& key, bool gone) {
-        const double to = gone ? 0.0 : std::max(0.0, slice.value);
-        const auto from = from_.find(key);
-        const double was = from != from_.end() ? from->second : 0.0;
-        const double value = was + (to - was) * t;
-        if (leaves)
-            (*leaves)[key] = value;
-        return value;
-    };
-    // ... one with parts, in the others' slice: its value, no items for it
-    const auto quiet = [&](auto& self, const PieSlice& slice, const std::string& key, bool gone) -> double {
-        gone = gone || hidden_.contains(key);
-        if (slice.children.empty())
-            return leaf(slice, key, gone);
-        double sum = 0;
-        for (std::size_t i = 0; i < slice.children.size(); ++i)
-            sum += self(self, slice.children[i], key + between + part(slice.children[i], i), gone);
-        return sum;
-    };
-    // each slice and its parts, a slice's value the sum of its parts'
-    const auto walk = [&](auto& self, const std::vector<PieSlice>& parts, const std::string& parentKey, int depth, Color parentColor,
-                          bool hidden) -> double {
-        // the largest only, the others in one slice (two or more of them; their order kept)
-        std::vector<char> merged(parts.size(), 0);
-        std::size_t mergedCount = 0;
-        if (props_.top > 0 && parts.size() > props_.top + 1) {
-            std::vector<std::pair<double, std::size_t>> by(parts.size());
-            // by their sizes, hidden or not (one hidden stays where its legend item can show it again)
-            for (std::size_t i = 0; i < parts.size(); ++i)
-                by[i] = {parts[i].total(), i};
-            std::partial_sort(by.begin(), by.begin() + static_cast<std::ptrdiff_t>(props_.top), by.end(),
-                              [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
-            for (std::size_t k = props_.top; k < by.size(); ++k)
-                merged[by[k].second] = 1;
-            mergedCount = by.size() - props_.top;
+void PieChart::build(Sector& group, const std::vector<PieSlice>& parts, const Sector* previous, float t) {
+    // Most updates preserve sibling order. Match those directly, and index
+    // only a group that was reordered or had children folded into Others.
+    std::unordered_map<std::string, const Sector*> byName;
+    const auto previousChild = [&](std::size_t i) -> const Sector* {
+        if (!previous || previous->children.empty()) return nullptr;
+        const auto& old = previous->children;
+        if (i < old.size() && old[i].index == i) {
+            const PieSlice& before = *old[i].slice;
+            if (before.id == parts[i].id && (!before.id.empty() || before.label.source == parts[i].label.source))
+                return &old[i];
         }
-        double sum = 0;
-        for (std::size_t i = 0; i < parts.size(); ++i) {
-            if (merged[i])
-                continue;
-            const PieSlice& slice = parts[i];
-            const std::string key = parentKey + between + part(slice, i);
-            const bool gone = hidden || hidden_.contains(key);
-            Color color;
-            if (slice.color) {
-                color = *slice.color;
-            } else if (slice.themeColorIndex) {
-                color = seriesColor(*slice.themeColorIndex);
-            } else if (depth == 0) {
-                color = seriesColor(i);
-            } else {
-                // a shade of its parent's, lighter out, a little apart from its siblings
-                color = mix(parentColor, Color{1, 1, 1, parentColor.a}, 0.12f + 0.08f * static_cast<float>(i % 3));
+        if (byName.empty()) {
+            const auto index = [&](const Sector& s) { byName.emplace(part(*s.slice, s.index), &s); };
+            for (const auto& s : old) {
+                if (s.index == othersIndex) {
+                    for (const auto& folded : s.children) index(folded);
+                } else {
+                    index(s);
+                }
             }
-            path.push_back(i);
-            const std::size_t at = out.size();
-            out.push_back({&slice, key, path, depth, 0, 0, 0, color});
-            const double value = slice.children.empty() ? leaf(slice, key, gone) : self(self, slice.children, key, depth + 1, color, gone);
-            out[at].value = value;
-            sum += value;
-            path.pop_back();
         }
-        if (mergedCount > 0) {
-            // the others, after the top ones
-            const std::string key = parentKey + between + othersPart;
-            const bool gone = hidden || hidden_.contains(key);
-            path.push_back(othersIndex);
-            const std::size_t at = out.size();
-            out.push_back({&others_, key, path, depth, 0, 0, 0, othersColor, mergedCount});
-            double value = 0;
-            for (std::size_t i = 0; i < parts.size(); ++i)
-                if (merged[i])
-                    value += quiet(quiet, parts[i], parentKey + between + part(parts[i], i), gone);
-            out[at].value = value;
-            sum += value;
-            path.pop_back();
-        }
-        return sum;
+        const auto it = byName.find(part(parts[i], i));
+        return it == byName.end() ? nullptr : it->second;
     };
-    const double total = walk(walk, slices_, std::string(), 0, Color{}, false);
-    // their places in the whole, in turn at each depth: a slice's parts from where it starts
-    std::vector<double> cursor(1, 0.0);
-    for (Item& item : out) {
-        const auto d = static_cast<std::size_t>(item.depth);
-        if (cursor.size() < d + 2)
-            cursor.resize(d + 2, 0.0);
-        item.from = cursor[d];
-        item.to = item.from + (total > 0 ? item.value / total : 0.0);
-        cursor[d] = item.to;
-        cursor[d + 1] = item.from;
+    auto& children = group.children;
+    children.reserve(parts.size());
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const PieSlice& slice = parts[i];
+        Sector& child = children.emplace_back();
+        child.slice = &slice;
+        child.index = i;
+        const auto* old = previousChild(i);
+        if (slice.children.empty()) {
+            child.after = std::max(0.0, slice.value);
+            if (old && old->children.empty()) child.before = old->value(t);
+        } else {
+            build(child, slice.children, old, t);
+        }
+        group.before += child.before;
+        group.after += child.after;
+        group.levels = std::max(group.levels, child.levels + 1);
     }
-    return out;
+    // Rank by unhidden totals only when the data changes. Preserve sibling
+    // order and keep the original children for the next transition.
+    if (!props_.top || parts.size() <= 1 || props_.top >= parts.size() - 1)
+        return;
+    std::vector<std::size_t> rank;
+    rank.reserve(parts.size());
+    for (std::size_t i = 0; i < parts.size(); ++i)
+        rank.push_back(i);
+    std::partial_sort(rank.begin(), rank.begin() + static_cast<std::ptrdiff_t>(props_.top), rank.end(),
+                      [&](auto a, auto b) {
+                          return children[a].after == children[b].after ? a < b : children[a].after > children[b].after;
+                      });
+    std::vector<bool> keep(parts.size());
+    for (std::size_t i = 0; i < props_.top; ++i)
+        keep[rank[i]] = true;
+    Sector others;
+    others.slice = &others_;
+    others.index = othersIndex;
+    others.children.reserve(parts.size() - props_.top);
+    std::vector<Sector> visible;
+    visible.reserve(props_.top + 1);
+    for (auto& child : children) {
+        if (keep[child.index]) {
+            visible.push_back(std::move(child));
+        } else {
+            others.before += child.before;
+            others.after += child.after;
+            others.children.push_back(std::move(child));
+        }
+    }
+    visible.push_back(std::move(others));
+    children = std::move(visible);
 }
 
-void PieChart::snapshot() {
-    // every slice without parts, those among the others too: what each eases from
-    std::unordered_map<std::string, double> now;
-    items(&now);
-    from_ = std::move(now);
+Color PieChart::sectorColor(const Sector& sector, Color parent, bool firstRing) const {
+    if (sector.index == othersIndex) return style().text;
+    const auto& slice = *sector.slice;
+    if (slice.color) return *slice.color;
+    if (slice.themeColorIndex) return seriesColor(*slice.themeColorIndex);
+    if (firstRing) return seriesColor(sector.index);
+    return mix(parent, Color{1, 1, 1, parent.a}, 0.12f + 0.08f * static_cast<float>(sector.index % 3));
+}
+
+PieChart::View PieChart::focusedView(float t) const {
+    View view{&layout_, 0, {}};
+    for (auto index : focus_) {
+        // A focused branch can move into Others when values or top change.
+        const auto find = [&](const Sector& group) -> const Sector* {
+            for (const auto& child : group.children) {
+                if (child.index == index || child.index == othersIndex) return &child;
+                view.start += child.value(t);
+            }
+            return nullptr;
+        };
+        auto* child = find(*view.node);
+        if (child && child->index == othersIndex) child = find(*child);
+        if (!child) return {nullptr, 0, {}};
+        view.color = sectorColor(*child, view.color, view.node == &layout_);
+        view.node = child;
+    }
+    return view;
+}
+
+void PieChart::applyHidden(Sector& group, const std::string& prefix, bool hidden) {
+    group.after = 0;
+    for (auto& child : group.children) {
+        const bool merged = child.index == othersIndex;
+        const auto key = hidden ? std::string{} : prefix + between + (merged ? othersPart : part(*child.slice, child.index));
+        if (hidden || hidden_.contains(key)) {
+            child.after = 0;
+            if (!child.children.empty()) applyHidden(child, {}, true);
+        } else if (!child.children.empty()) {
+            // A merged group's children retain their original identities.
+            const auto& parent = merged ? prefix : key;
+            const auto start = parent + between;
+            const auto it = hidden_.lower_bound(start);
+            if (it != hidden_.end() && it->starts_with(start)) applyHidden(child, parent, false);
+        }
+        group.after += child.after;
+    }
 }
 
 void PieChart::eased() {
+    // Posted updates can arrive before the scheduler advances the animation.
+    Sector next;
+    others_.label = props_.others;
+    build(next, slices_, &layout_, progress_.sample());
+    if (!hidden_.empty()) applyHidden(next, {}, false);
+    layout_ = std::move(next);
     progress_.set(0);
     progress_.animateTo(scheduler(), 1, transition());
     invalidatePaint();
 }
 
 void PieChart::setSlices(std::vector<PieSlice> slices) {
-    snapshot();
     const auto* old = &slices_;
     const auto* next = &slices;
     std::size_t valid = 0;
@@ -222,7 +232,8 @@ void PieChart::setSlices(std::vector<PieSlice> slices) {
         next = &(*next)[index].children;
         ++valid;
     }
-    slices_ = std::move(slices);
+    // Keep the previous slices alive until eased() has matched their sectors.
+    slices_.swap(slices);
     focus_.resize(valid);
     eased();
 }
@@ -230,18 +241,20 @@ void PieChart::setSlices(std::vector<PieSlice> slices) {
 void PieChart::setValue(std::size_t index, double value) {
     if (index >= slices_.size() || slices_[index].value == value)
         return;
-    snapshot();
     slices_[index].value = value;
     eased();
 }
 
 void PieChart::setSliceVisible(std::size_t index, bool visible) {
     const std::vector<PieSlice>* parts = partsOf(focus_);
-    if (!parts || index >= parts->size() || sliceVisible(index) == visible)
+    if (!parts || (index >= parts->size() && index != othersIndex) || sliceVisible(index) == visible)
         return;
+    if (index == othersIndex) {
+        const auto* group = focusedView(progress_.value()).node;
+        if (!group || group->children.empty() || group->children.back().index != othersIndex) return;
+    }
     std::vector<std::size_t> path = focus_;
     path.push_back(index);
-    snapshot();
     if (visible)
         hidden_.erase(keyOf(path));
     else
@@ -256,11 +269,10 @@ bool PieChart::sliceVisible(std::size_t index) const {
 }
 
 double PieChart::shownValue(std::size_t index) const {
-    std::vector<std::size_t> path = focus_;
-    path.push_back(index);
-    for (const Item& item : items())
-        if (item.path == path)
-            return item.value;
+    const float t = progress_.value();
+    if (const auto* group = focusedView(t).node)
+        for (const Sector& child : group->children)
+            if (child.index == index) return child.value(t);
     return 0;
 }
 
@@ -275,7 +287,7 @@ void PieChart::setStartAngle(float degrees) {
 }
 
 void PieChart::setTop(std::size_t top) {
-    snapshot();
+    if (props_.top == top) return;
     props_.top = top;
     eased();
 }
@@ -318,14 +330,6 @@ std::string PieChart::pathText(std::span<const std::size_t> path) const {
         parts = &slice.children;
     }
     return text;
-}
-
-int PieChart::ringsUnder(const std::vector<PieSlice>& parts) const {
-    int rings = parts.empty() ? 0 : 1;
-    for (const PieSlice& slice : parts)
-        if (!slice.children.empty())
-            rings = std::max(rings, 1 + ringsUnder(slice.children));
-    return rings;
 }
 
 // ---- zooming ----
@@ -372,12 +376,10 @@ void PieChart::paint(PaintContext& context) {
     const Rect area = paintFrame(context);
     paint::Painter& p = context.painter;
     const ChartStyle& s = style();
-    painted_ = items();
+    painted_.clear();
     shown_.clear();
-    double total = 0;
-    for (const Item& item : painted_)
-        if (item.depth == 0)
-            total += item.value;
+    const float t = progress_.value();
+    const double total = layout_.value(t);
     // the first time it shows with something to show: its slices come in (Chart::beginEntrance), the first way (flat)
     // around into place
     if (total > 0)
@@ -397,13 +399,12 @@ void PieChart::paint(PaintContext& context) {
         return;
 
     // the view: the part of the turn of the slice zoomed into, its parts in the first ring; eased there
-    const Item* focused = nullptr;
-    for (const Item& item : painted_)
-        if (!focus_.empty() && item.path == focus_)
-            focused = &item;
-    const double toLow = focused ? focused->from : 0.0, toHigh = focused ? focused->to : 1.0;
-    const std::vector<PieSlice>* parts = partsOf(focus_);
-    const float toRings = static_cast<float>(props_.rings > 0 ? props_.rings : std::clamp(parts ? ringsUnder(*parts) : 1, 1, mostRings));
+    const auto view = focusedView(t);
+    const Sector* focused = view.node ? view.node : &layout_;
+    const double whole = focused->value(t);
+    const double toLow = total > 0 ? view.start / total : 0;
+    const double toHigh = total > 0 ? (view.start + whole) / total : 1;
+    const float toRings = static_cast<float>(props_.rings > 0 ? props_.rings : std::clamp(focused->levels, 1, mostRings));
     const float z = zoom_.value();
     const float levelLift = solidPieces() ? levelMotion_.amount(z) : 0;
     const double low = fromLow_ + (toLow - fromLow_) * z, high = fromHigh_ + (toHigh - fromHigh_) * z;
@@ -413,7 +414,6 @@ void PieChart::paint(PaintContext& context) {
     lastHigh_ = high;
     lastDepth_ = depth;
     lastRings_ = rings;
-    const double whole = focused ? focused->value : total;
     if (total <= 0 || high - low <= 1e-12) {
         p.fillArc(center_, inner_, radius_, 0, turn, 0, s.grid);
         return;
@@ -423,6 +423,40 @@ void PieChart::paint(PaintContext& context) {
     const float start = props_.startAngle * pi / 180;
     const float full = turn * swept;
     const auto angleOf = [&](double f) { return start + static_cast<float>((std::clamp(f, low, high) - low) / (high - low)) * full; };
+    // A descendant cannot occupy more angle than its parent. Cull whole
+    // branches before allocating paths, looking up colors or generating arcs.
+    constexpr float minimumSweep = 1e-3f;
+    std::vector<std::size_t> path;
+    const auto collect = [&](auto& self, const Sector& group, double startValue, Color parent) -> void {
+        const int level = static_cast<int>(path.size());
+        const float ring = static_cast<float>(level) - depth;
+        if (ring >= rings - 0.001f)
+            return;
+        for (const auto& child : group.children) {
+            const double value = child.value(t);
+            const double begin = startValue;
+            const double from = begin / total;
+            startValue += value;
+            if (from >= high) break;
+            const double to = startValue / total;
+            if (value <= 0 || to <= low || angleOf(to) - angleOf(from) < minimumSweep)
+                continue;
+            path.push_back(child.index);
+            const Color color = sectorColor(child, parent, level == 0);
+            const bool merged = child.index == othersIndex;
+            if (ring + 1 > 0.001f)
+                painted_.push_back({child.slice, keyOf(path), path, level, value, from, to, color, merged ? child.children.size() : 0});
+            if (!merged && !child.children.empty())
+                self(self, child, begin, color);
+            path.pop_back();
+        }
+    };
+    if (z >= 1 && view.node) {
+        path = focus_;
+        collect(collect, *focused, view.start, view.color);
+    } else {
+        collect(collect, layout_, 0, {});
+    }
     const float out = popOut * (rings > 1.5f ? 0.6f : 1.0f);
     const float gap = s.gap / 2;
     // rings further apart than a slice comes out under the mouse (along its middle: a wide one's far side comes in as
@@ -443,8 +477,13 @@ void PieChart::paint(PaintContext& context) {
             r0 += ringGap;
         if (ring + 1 < rings - 0.01f)
             r1 -= ringGap;
-        const float a0 = angleOf(item.from), sweep = angleOf(item.to) - a0;
-        if (r1 - r0 < 0.5f || sweep < 1e-3f)
+        const float a0 = angleOf(item.from);
+        float sweep = angleOf(item.to) - a0;
+        // If the entire remainder is below the same cutoff as its slices,
+        // close the ring for both painting and hit testing.
+        if (full == turn && turn - sweep < minimumSweep)
+            sweep = turn;
+        if (r1 - r0 < 0.5f)
             return;
         const float middle = a0 + sweep / 2;
         const Point direction{std::cos(middle), std::sin(middle)};
@@ -503,7 +542,7 @@ void PieChart::paint(PaintContext& context) {
     if (inner_ > 28) {
         const std::string value = format(under ? under->value : whole);
         const std::string label = under      ? translate(under->slice->label)
-                                  : focused ? translate(focused->slice->label)
+                                  : focused->slice ? translate(focused->slice->label)
                                             : translate(props_.totalLabel);
         const float big = std::min(inner_ * 0.42f, s.titleSize * 1.6f);
         const float valueHeight = textSize(value, big).height;
@@ -624,15 +663,16 @@ std::vector<Chart::LegendItem> PieChart::legendItems() const {
     // the parts of the slice zoomed into that show (the top ones and the others' slice), and those hidden
     std::vector<LegendItem> items;
     legendKeys_.clear();
-    const std::vector<PieSlice>* parts = partsOf(focus_);
-    if (!parts)
-        return items;
-    for (const Item& item : this->items()) {
-        if (item.path.size() != focus_.size() + 1 || !std::equal(focus_.begin(), focus_.end(), item.path.begin()))
-            continue;
-        const std::string label = item.merged > 0 ? translate(props_.others) + " (" + std::to_string(item.merged) + ")" : translate(item.slice->label);
-        items.push_back({label, item.color, !hidden_.contains(item.key)});
-        legendKeys_.push_back(item.key);
+    const auto view = focusedView(progress_.value());
+    if (!view.node) return items;
+    const auto parent = keyOf(focus_);
+    items.reserve(view.node->children.size());
+    for (const auto& child : view.node->children) {
+        const bool merged = child.index == othersIndex;
+        auto& key = legendKeys_.emplace_back(parent + between + (merged ? othersPart : part(*child.slice, child.index)));
+        auto label = translate(child.slice->label);
+        if (merged) label += " (" + std::to_string(child.children.size()) + ")";
+        items.push_back({std::move(label), sectorColor(child, view.color, focus_.empty()), !hidden_.contains(key)});
     }
     return items;
 }
@@ -641,7 +681,6 @@ void PieChart::legendItemClicked(std::size_t index) {
     if (index >= legendKeys_.size())
         return;
     const std::string key = legendKeys_[index];
-    snapshot();
     if (hidden_.contains(key))
         hidden_.erase(key);
     else

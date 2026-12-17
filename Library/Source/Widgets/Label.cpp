@@ -33,6 +33,7 @@ void Label::setText(LocalizedText text) {
 }
 
 void Label::textChanged() {
+    elided_.reset();
     layout_.reset();
     invalidateLayout();
 }

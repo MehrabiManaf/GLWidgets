@@ -45,6 +45,10 @@ public:
     bool elided() const { return elided_.has_value() && elidedWidth_ == content_.width; }
 
 protected:
+    std::optional<ToolTip> toolTipAt(Point point) const override {
+        if (elided() && !toolTip()) return ToolTip{.text = text_};
+        return Widget::toolTipAt(point);
+    }
     Size measureContent(Size available) override;
     void arrangeContent(const Rect& content) override;
     void paint(PaintContext& context) override;

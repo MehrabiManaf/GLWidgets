@@ -24,11 +24,13 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace glw {
 
 class GLW_EXPORT LineEdit : public Widget {
 public:
+    enum class EchoMode { Normal, Password, NoEcho };
     // What a field is made with (ui::LineEdit): designated initializers, in this order.
     struct Props {
         std::string text;
@@ -39,6 +41,7 @@ public:
         // Whether the text an edit would make is taken: a number's digits, a name's letters, a length at most. Texts on the
         // way to one must be taken too (an empty one, "-" before a number's digits). None: any text.
         std::function<bool(std::string_view)> accepts;
+        EchoMode echoMode = EchoMode::Normal;
     };
 
     LineEdit();
@@ -46,6 +49,8 @@ public:
 
     const std::string& text() const { return text_; }
     void setText(std::string text);
+    void setEchoMode(EchoMode mode);
+    EchoMode echoMode() const { return echoMode_; }
     void setPlaceholder(LocalizedText placeholder);
     void setOnChanged(std::function<void(const std::string&)> onChanged) { onChanged_ = std::move(onChanged); }
     void setOnSubmit(std::function<void(const std::string&)> onSubmit) { onSubmit_ = std::move(onSubmit); }
@@ -79,7 +84,9 @@ private:
     // The text laid out as shown: with the input method's composition at the caret.
     const text::TextLayout* textLayout();
     const text::TextLayout* placeholderLayout();
-    std::string shown() const;
+    std::string shown();
+    std::size_t displayOffset(std::size_t raw) const;
+    std::size_t adjacent(std::size_t offset, bool forward) const;
     std::size_t shownOffset(std::size_t offset) const;      // an offset of the text in the shown text
     Point textOrigin();                                     // where the shown text is drawn, in its own coordinates
     std::size_t offsetAt(Point local);
@@ -99,6 +106,8 @@ private:
     std::function<void(const std::string&)> onSubmit_;
     std::optional<LineEditStyle> style_;
     std::function<bool(std::string_view)> accepts_;
+    EchoMode echoMode_ = EchoMode::Normal;
+    std::vector<std::size_t> maskOffsets_;
     float endRoom_ = 0;
     // (in its end room, what is there's: a spin box's arrows)
     std::optional<platform::Cursor> cursorAt(Point point) const override;

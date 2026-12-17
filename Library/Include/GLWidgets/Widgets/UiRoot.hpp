@@ -252,7 +252,7 @@ private:
     static void paintForeground(const Later& item, PaintContext& context);
     static void paintTree(Widget& widget, PaintContext& context, const Rect& visible,
                           std::vector<Later>* later = nullptr, const MotionPass* pass = nullptr);
-    static Widget* hit(Widget& widget, Point point);     // `point` in the widget's parent's coordinates
+    static Widget* hit(Widget& widget, Point point, bool includePassive = false);     // `point` in the widget's parent's coordinates
 
     const UiContext& context_;
     UiHost* host_;

@@ -200,6 +200,27 @@ TEST(aCaretBlinksThenRests) {
     CHECK(!tests::testScheduler().nextDeadline());
 }
 
+TEST(elidedPassiveLabelsOfferTheirFullTextWithoutTakingClicks) {
+    tests::FakeHost host;
+    UiRoot root(tests::testContext(), &host);
+    auto content = std::make_unique<Widget>();
+    auto& label = content->add(std::make_unique<Label>(Label::Props{.text = "A very long label in a narrow column", .elide = true}));
+    root.setContent(std::move(content));
+    root.setSize({60, 40});
+    paint::DrawList list;
+    root.paint(list);
+    CHECK(label.elided());
+    CHECK(root.widgetAt({10, 12}) == root.content());
+    root.dispatch(platform::MouseMoved{1, {10, 12}});
+    tests::advance(501ms);
+    CHECK(host.open().size() == 1 && host.open().front()->tooltip);
+    root.setSize({600, 40});
+    root.paint(list);
+    root.dispatch(platform::MouseMoved{1, {12, 12}});
+    tests::advance(501ms);
+    CHECK(!label.elided() && host.open().empty());
+}
+
 TEST(aTooltipShowsAfterADelayAndGoesWhenTheMouseDoesSomething) {
     tests::FakeHost host;
     UiRoot root(tests::testContext(), &host);

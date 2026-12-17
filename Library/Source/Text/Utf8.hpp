@@ -4,8 +4,11 @@
 #include <cstddef>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace glw::text {
+
+std::vector<std::size_t> graphemeOffsets(std::string_view text);
 
 // The code point at byte `i` of `text` and its length in bytes. What is not UTF-8 is U+FFFD, one byte long.
 inline std::pair<char32_t, std::size_t> decodeUtf8(std::string_view text, std::size_t i) {

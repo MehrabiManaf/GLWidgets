@@ -44,6 +44,8 @@ struct WindowOptions {
     std::optional<Point> position;          // its top left corner on the screen (platform::Window::position); none: centered
     // A borderless window in a WindowFrame: its title bar and buttons drawn by GLWidgets. Otherwise the system's.
     bool customChrome = true;
+    // A fixed theme for this window, its popups and floating docks. Empty follows the application.
+    std::shared_ptr<const Theme> theme;
 };
 
 // A window of the application, showing a widget tree. Made by Application::openWindow, which keeps it.
@@ -108,6 +110,7 @@ private:
     LocalizedText title_;
     std::unique_ptr<platform::Window> window_;
     std::unique_ptr<rhi::Surface> surface_;             // after the window: destroyed before it
+    std::shared_ptr<UiContext> localContext_;
     UiRoot root_;
     WindowFrame* frame_ = nullptr;
     Widget* bars_ = nullptr;

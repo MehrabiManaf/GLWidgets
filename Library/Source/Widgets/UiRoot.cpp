@@ -140,6 +140,23 @@ void UiRoot::updateToolTip() {
         else
             text.reset();
     }
+    // Passive labels and delegate cells leave clicks to their parent. Check them only
+    // when no interactive widget already provides a more specific tip.
+    if (!with && !hovered_.empty()) {
+        Widget* parent = hovered_.back();
+        if (!parent->children_.empty()) {
+            const Point local = parent->mapFromRoot(mouse_);
+            Widget* child = hit(*parent, {local.x + parent->bounds_.x, local.y + parent->bounds_.y}, true);
+            for (; child && child != parent; child = child->parent_) {
+                auto tip = child->toolTipAt(child->mapFromRoot(mouse_));
+                if (tip && !tip->empty()) {
+                    text = std::move(tip);
+                    with = child;
+                    break;
+                }
+            }
+        }
+    }
     std::string resolved;
     if (text) {
         const Translator& t = context_.translator;
@@ -502,7 +519,7 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
 
 // ---- finding widgets ----
 
-Widget* UiRoot::hit(Widget& widget, Point point) {
+Widget* UiRoot::hit(Widget& widget, Point point, bool includePassive) {
     if (!widget.visible_ || !widget.bounds_.contains(point))
         return nullptr;
     const Point local{point.x - widget.bounds_.x, point.y - widget.bounds_.y};
@@ -512,11 +529,11 @@ Widget* UiRoot::hit(Widget& widget, Point point) {
         for (auto it = widget.children_.rbegin(); it != widget.children_.rend(); ++it) {
             if (const std::optional<Rect> cut = widget.childClip(**it); cut && !cut->contains(inner))
                 continue;
-            if (Widget* found = hit(**it, inner))
+            if (Widget* found = hit(**it, inner, includePassive))
                 return found;
         }
     }
-    return widget.hitTestVisible_ ? &widget : nullptr;
+    return (includePassive || widget.hitTestVisible_) ? &widget : nullptr;
 }
 
 Widget* UiRoot::widgetAt(Point point) const {
