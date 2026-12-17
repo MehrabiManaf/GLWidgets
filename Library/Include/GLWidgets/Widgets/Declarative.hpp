@@ -40,6 +40,9 @@
 #include <GLWidgets/Widgets/Panel.hpp>
 #include <GLWidgets/Widgets/ScrollArea.hpp>
 #include <GLWidgets/Widgets/SearchField.hpp>
+#include <GLWidgets/Widgets/ProgressBar.hpp>
+#include <GLWidgets/Widgets/RadioButton.hpp>
+#include <GLWidgets/Widgets/Slider.hpp>
 #include <GLWidgets/Widgets/SpinBox.hpp>
 #include <GLWidgets/Widgets/Splitter.hpp>
 #include <GLWidgets/Widgets/TabView.hpp>
@@ -235,6 +238,18 @@ inline Element<glw::LineEdit> LineEdit(glw::LineEdit::Props props) {
 
 inline Element<glw::SearchField> SearchField(glw::SearchField::Props props) {
     return make<glw::SearchField>(std::move(props));
+}
+
+inline Element<glw::ProgressBar> ProgressBar(glw::ProgressBar::Props props) {
+    return make<glw::ProgressBar>(std::move(props));
+}
+
+inline Element<glw::Slider> Slider(glw::Slider::Props props) {
+    return make<glw::Slider>(std::move(props));
+}
+
+inline Element<glw::RadioButton> RadioButton(glw::RadioButton::Props props) {
+    return make<glw::RadioButton>(std::move(props));
 }
 
 inline Element<glw::SpinBox> SpinBox(glw::SpinBox::Props props) {

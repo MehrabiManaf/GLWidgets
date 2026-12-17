@@ -19,22 +19,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include <thorvg.h>
+#include "ThorVG.hpp"
 
 namespace glw {
-
-namespace {
-
-// ThorVG started once, for the life of the program, on the calling thread (no threads of its own: icons are small).
-void startThorVG() {
-    struct Started {
-        Started() { tvg::Initializer::init(0); }
-        ~Started() { tvg::Initializer::term(); }
-    };
-    static Started started;
-}
-
-} // namespace
 
 struct Icon::Data {
     std::uint64_t id = 0;               // what the atlas knows it by (an address may be another icon's later)
@@ -59,7 +46,7 @@ std::uint64_t nextId() {
 } // namespace
 
 Icon Icon::fromSvg(std::string_view svg, bool monochrome) {
-    startThorVG();
+    detail::startThorVG();
     tvg::Picture* picture = tvg::Picture::gen();
     picture->ref();
     float width = 0, height = 0;

@@ -84,6 +84,17 @@ void CheckBox::paint(PaintContext& context) {
         mark_.animateTo(scheduler(), checked_ ? 1.0f : 0.0f, context.ui.theme.motion.normal, Easing::OutCubic);
     }
     const float m = mark_.value();
+    if (radioIndicator()) {
+        const float r = s.size / 2;
+        paintFocusGlow(p, box_, r, glow_.value());
+        paintSunken(p, box_, r, s.background.resolve(v), s.border.resolve(v), s.bevel);
+        if (m > 0) {
+            const float inset = (1 - 0.72f * m) * r;
+            paintRaised(p, box_.inflated(-inset), r - inset, fill_.value(), s.checkedBorder, s.checkedBevel);
+        }
+        label_->setColor(v.disabled ? std::optional<Color>(context.ui.theme.palette.disabledText) : std::nullopt);
+        return;
+    }
     paintFocusGlow(p, box_, s.cornerRadius, glow_.value());
     // a sunken box; checked, a raised one of the accent fading in over it
     if (m < 1)

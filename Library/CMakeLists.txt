@@ -63,6 +63,7 @@ add_library(GLWidgets ${GLW_LIB_TYPE}
     Source/Widgets/Highlighter.cpp
     Source/Widgets/Icon.cpp
     Source/Widgets/ImageStore.cpp
+    Source/Widgets/ImageView.cpp
     Source/Widgets/ItemEditor.cpp
     Source/Widgets/ItemModel.cpp
     Source/Widgets/IndexSet.cpp
@@ -78,6 +79,8 @@ add_library(GLWidgets ${GLW_LIB_TYPE}
     Source/Widgets/Localization.cpp
     Source/Widgets/MajorTabs.cpp
     Source/Widgets/Panel.cpp
+    Source/Widgets/RadioButton.cpp
+    Source/Widgets/Range.cpp
     Source/Widgets/RowHeights.cpp
     Source/Widgets/ScrollArea.cpp
     Source/Widgets/Settings.cpp

@@ -11,6 +11,8 @@ application that ships GLWidgets ships them too, and must include these notices 
 | SheenBidi | 3.0.0 | Apache License 2.0 | https://github.com/Tehreer/SheenBidi |
 | libunibreak | 8.0 | zlib | https://github.com/adah1972/libunibreak |
 | ThorVG | 1.1.3 | MIT | https://github.com/thorvg/thorvg |
+| LodePNG (ThorVG PNG loader) | 20200306 | zlib | https://github.com/lvandeve/lodepng |
+| jpgd (ThorVG JPEG loader) | 1994–2020 | Public domain | https://github.com/thorvg/thorvg/tree/v1.1.3/src/loaders/jpg |
 | Vazirmatn (font) | 33.003 | SIL Open Font License 1.1 | https://github.com/rastikerdar/vazirmatn |
 
 The license texts are in each library's sources (fetched into the build directory, `_deps/<name>-src`), and the font's in

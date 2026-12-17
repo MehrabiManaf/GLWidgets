@@ -29,9 +29,9 @@ public:
     explicit CheckBox(Props props);
 
     bool checked() const { return checked_; }
-    void setChecked(bool checked);
+    virtual void setChecked(bool checked);
     // As the user does: checked or not the other way, and onToggled told.
-    void toggle();
+    virtual void toggle();
     void setText(LocalizedText text) { label_->setText(std::move(text)); }
     const LocalizedText& text() const { return label_->text(); }
     void setOnToggled(std::function<void(bool)> onToggled) { onToggled_ = std::move(onToggled); }
@@ -39,6 +39,7 @@ public:
     const CheckBoxStyle& style() const;
 
 protected:
+    virtual bool radioIndicator() const { return false; }
     Size measureContent(Size available) override;
     void arrangeContent(const Rect& content) override;
     void paint(PaintContext& context) override;

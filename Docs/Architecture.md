@@ -508,6 +508,15 @@ Containers:
   two docks side by side share their room though they are in nested splits. Side by side panes start on the start
   side.
 - **`CheckBox`** is a box and its text, toggled by a click or Space. The box is on the start side.
+- **`RadioButton`** selects a single option among siblings. Give buttons the same shared `RadioGroup` to span
+  containers or separate multiple groups in one container. The arrow keys select a visible, enabled option.
+  `onSelected` reports a new user selection. Programmatic `setChecked` updates the group silently.
+- **`ProgressBar`** and **`Slider`** share a range, a clamped value and horizontal or vertical orientation.
+  A slider reports user changes through `onChanged`. A step of zero allows continuous dragging. Both widgets
+  skip painting when an update leaves the displayed value unchanged.
+- **`ImageView`** accepts PNG, JPEG and SVG bytes through `setImage`. It decodes the picture once and uploads
+  the texture on first paint. Resizing, alignment and fit changes reuse that texture. Invalid input returns
+  false and leaves the previous image in place.
 
 **Only what changed is laid out, only what shows is painted.** `invalidateLayout` marks a widget and its ancestors, not
 the rest: the others keep their measure (for the same space), and one given a rectangle of the same size is only moved,
