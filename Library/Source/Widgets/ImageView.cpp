@@ -16,7 +16,7 @@ ImageView::ImageView() {
     setSizePolicy(SizePolicy::Expanding, SizePolicy::Expanding);
 }
 
-bool ImageView::setImage(std::string_view bytes) {
+bool Picture::load(std::string_view bytes) {
     if (bytes.empty() || bytes.size() > 32u * 1024 * 1024) return false;
     const char* format = bytes.starts_with("\x89PNG\r\n\x1a\n") ? "png" : bytes.starts_with("\xff\xd8") ? "jpg" : "svg";
     detail::startThorVG();
@@ -39,22 +39,38 @@ bool ImageView::setImage(std::string_view bytes) {
     if (canvas->target(pixels.data(), width, width, height, tvg::ColorSpace::ABGR8888) != tvg::Result::Success ||
         canvas->add(picture.get()) != tvg::Result::Success || canvas->draw(true) != tvg::Result::Success ||
         canvas->sync() != tvg::Result::Success) return false;
-    texture_ = {};
-    const auto previous = size_;
+    releaseTexture();
     size_ = {static_cast<int>(std::ceil(w)), static_cast<int>(std::ceil(h))};
     rasterSize_ = {width, height};
     pixels_ = std::move(pixels);
-    if (size_ == previous) invalidatePaint();
+    return true;
+}
+
+void Picture::draw(PaintContext& context, const Rect& destination) {
+    if (pixels_.empty() || !context.ui.images || destination.width <= 0 || destination.height <= 0) return;
+    if (store_ != context.ui.images) releaseTexture();
+    if (!texture_) {
+        store_ = context.ui.images;
+        texture_ = store_->make();
+        texture_.resize(rasterSize_);
+        for (int y = 0; y < rasterSize_.height; ++y)
+            std::copy_n(pixels_.data() + static_cast<std::size_t>(y) * rasterSize_.width, rasterSize_.width, texture_.row(y).data());
+        texture_.changed();
+    }
+    context.painter.drawImage(destination, texture_.texture());
+}
+
+bool ImageView::setImage(std::string_view bytes) {
+    const auto previous = imageSize();
+    if (!picture_.load(bytes)) return false;
+    if (imageSize() == previous) invalidatePaint();
     else invalidateLayout();
     return true;
 }
 
 void ImageView::clear() {
-    if (pixels_.empty()) return;
-    texture_ = {};
-    size_ = {};
-    rasterSize_ = {};
-    std::vector<std::uint32_t>().swap(pixels_);
+    if (imageSize().empty()) return;
+    picture_ = {};
     invalidateLayout();
 }
 
@@ -71,30 +87,23 @@ void ImageView::setPosition(float horizontal, float vertical) {
 }
 
 Size ImageView::measureContent(Size) {
-    return size_.empty() ? Size{160, 100} : Size{float(size_.width), float(size_.height)};
+    return imageSize().empty() ? Size{160, 100} : Size{float(imageSize().width), float(imageSize().height)};
 }
 
 void ImageView::paint(PaintContext& context) {
     const Rect area = contentRect();
-    if (pixels_.empty() || !context.ui.images || area.width <= 0 || area.height <= 0) return;
-    if (!texture_) {
-        texture_ = context.ui.images->make();
-        texture_.resize(rasterSize_);
-        for (int y = 0; y < rasterSize_.height; ++y)
-            std::copy_n(pixels_.data() + static_cast<std::size_t>(y) * rasterSize_.width, rasterSize_.width, texture_.row(y).data());
-        texture_.changed();
-    }
+    if (imageSize().empty() || area.width <= 0 || area.height <= 0) return;
     Rect dest = area;
     if (fit_ != Fit::Stretch) {
-        const float xScale = area.width / size_.width, yScale = area.height / size_.height;
+        const float xScale = area.width / imageSize().width, yScale = area.height / imageSize().height;
         const float scale = fit_ == Fit::Original ? 1 : fit_ == Fit::Cover ? std::max(xScale, yScale) : std::min(xScale, yScale);
-        dest.width = size_.width * scale;
-        dest.height = size_.height * scale;
+        dest.width = imageSize().width * scale;
+        dest.height = imageSize().height * scale;
         dest.x += (area.width - dest.width) * (rightToLeft() ? 1 - x_ : x_);
         dest.y += (area.height - dest.height) * y_;
     }
     context.painter.pushClip(area);
-    context.painter.drawImage(dest, texture_.texture());
+    picture_.draw(context, dest);
     context.painter.popClip();
 }
 

@@ -96,6 +96,34 @@ TEST(radioGroupsSelectOneOptionAndSkipDisabledButtons) {
     CHECK(first.checked());
 }
 
+TEST(oneDecodedPictureCanBePaintedSeveralTimesAndSurviveDetaching) {
+    struct Gallery final : Widget {
+        Picture picture;
+        void paint(PaintContext& context) override {
+            picture.draw(context, {0, 0, 40, 40});
+            picture.draw(context, {60, 0, 50, 60});
+        }
+        void onRootChanged() override { picture.releaseTexture(); }
+    };
+    UiRoot root{tests::testContext()};
+    const auto count = tests::testContext().images->count();
+    auto gallery = std::make_unique<Gallery>();
+    auto& picture = gallery->picture;
+    CHECK(picture.load(R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10" fill="blue"/></svg>)"));
+    root.setSize({150, 80});
+    root.setContent(std::move(gallery));
+    paint::DrawList draw;
+    root.paint(draw);
+    CHECK(tests::testContext().images->count() == count + 1);
+    CHECK(!picture.load("broken") && picture.size().width == 24);
+    picture.releaseTexture();
+    CHECK(tests::testContext().images->count() == count);
+    root.paint(draw);
+    CHECK(tests::testContext().images->count() == count + 1);
+    root.setContent({});
+    CHECK(tests::testContext().images->count() == count);
+}
+
 TEST(imageViewsKeepTheLastValidPictureAndUploadItOnlyOnce) {
     UiRoot root{tests::testContext()};
     const auto count = tests::testContext().images->count();

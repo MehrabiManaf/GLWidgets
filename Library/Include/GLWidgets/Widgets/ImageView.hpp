@@ -8,6 +8,22 @@
 
 namespace glw {
 
+// Decoded image data for an ImageView or custom painting. Upload once per
+// image store. Release the texture when the owner detaches from its root.
+class GLW_EXPORT Picture {
+public:
+    bool load(std::string_view bytes);
+    PixelSize size() const { return size_; }
+    void draw(PaintContext& context, const Rect& destination);
+    void releaseTexture() { texture_ = {}; store_ = nullptr; }
+
+private:
+    PixelSize size_{}, rasterSize_{};
+    std::vector<std::uint32_t> pixels_;
+    ImageStore::Image texture_;
+    ImageStore* store_ = nullptr;
+};
+
 class GLW_EXPORT ImageView : public Widget {
 public:
     enum class Fit { Contain, Cover, Stretch, Original };
@@ -15,7 +31,7 @@ public:
     // PNG, JPEG or SVG data. A failed load leaves the current image intact.
     bool setImage(std::string_view bytes);
     void clear();
-    PixelSize imageSize() const { return size_; }
+    PixelSize imageSize() const { return picture_.size(); }
     void setFit(Fit fit);
     Fit fit() const { return fit_; }
     // Position within the available space, from start (0) to end (1).
@@ -24,12 +40,10 @@ public:
 protected:
     Size measureContent(Size available) override;
     void paint(PaintContext& context) override;
-    void onRootChanged() override { texture_ = {}; }
+    void onRootChanged() override { picture_.releaseTexture(); }
 
 private:
-    PixelSize size_{}, rasterSize_{};
-    std::vector<std::uint32_t> pixels_;
-    ImageStore::Image texture_;
+    Picture picture_;
     Fit fit_ = Fit::Contain;
     float x_ = 0.5f, y_ = 0.5f;
 };
