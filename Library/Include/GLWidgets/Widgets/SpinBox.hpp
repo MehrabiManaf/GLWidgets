@@ -37,6 +37,8 @@ public:
         // 0: a whole number; above 0, that many decimals, always shown; below 0, as many as the number needs.
         int decimals = 0;
         std::function<void(double)> onChanged;
+        bool buttons = true;        // hide the steppers for inline fields, keep keyboard and wheel input
+        int minimumDigits = 1;      // zero pad the integer part, e.g. 09:05
     };
 
     SpinBox();
@@ -91,6 +93,8 @@ private:
     double step_ = 1;
     int decimals_ = 0;
     std::function<void(double)> onChanged_;
+    bool buttons_ = true;
+    int minimumDigits_ = 1;
     LineEdit* field_ = nullptr;
     Arrow pressed_ = Arrow::None;
     Arrow hovered_ = Arrow::None;

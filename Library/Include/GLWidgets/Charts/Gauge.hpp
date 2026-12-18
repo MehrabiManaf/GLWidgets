@@ -32,7 +32,8 @@ public:
         std::size_t series = 0;
         std::string unit;                   // under its value ("%", "MB/s")
         bool needle = false;
-        bool ends = true;                   // its range's ends by the arc's
+        bool ends = true;                    // show the range limits
+        std::optional<float> startAngle;     // clockwise degrees from the right, otherwise centered about the top
     };
 
     Gauge();

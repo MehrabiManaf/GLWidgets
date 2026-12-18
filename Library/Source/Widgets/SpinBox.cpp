@@ -61,11 +61,13 @@ SpinBox::SpinBox(Props props)
       maximum_(std::max(props.minimum, props.maximum)),
       step_(props.step),
       decimals_(props.decimals),
-      onChanged_(std::move(props.onChanged)) {
+      onChanged_(std::move(props.onChanged)),
+      buttons_(props.buttons),
+      minimumDigits_(std::clamp(props.minimumDigits, 1, 16)) {
     setAlignment(Alignment::Stretch, Alignment::Center);
     auto field = std::make_unique<LineEdit>();
     field_ = &add(std::move(field));
-    field_->setEndRoom(arrowRoom);
+    if (buttons_) field_->setEndRoom(arrowRoom);
     field_->setAccepts([this](std::string_view text) { return acceptsTyping(text, decimals_, minimum_ < 0); });
     field_->setOnSubmit([this](const std::string&) { commit(); });
     value_ = fit(props.value);
@@ -185,7 +187,14 @@ const Locale& SpinBox::locale() const {
 }
 
 void SpinBox::show() {
-    field_->setText(locale().localized(format(value_, decimals_)));
+    auto number = format(value_, decimals_);
+    if (minimumDigits_ > 1) {
+        const auto start = number.starts_with('-') ? 1u : 0u;
+        const auto digits = std::min(number.find('.'), number.size()) - start;
+        if (digits < static_cast<size_t>(minimumDigits_))
+            number.insert(start, static_cast<size_t>(minimumDigits_) - digits, '0');
+    }
+    field_->setText(locale().localized(number));
 }
 
 void SpinBox::onRootChanged() {
@@ -220,6 +229,7 @@ void SpinBox::commit() {
 }
 
 SpinBox::Arrow SpinBox::arrowAt(Point point) const {
+    if (!buttons_) return Arrow::None;
     const float x = rightToLeft() ? point.x : size().width - point.x;
     if (x < 0 || x > arrowRoom || point.y < 0 || point.y > size().height)
         return Arrow::None;
@@ -227,6 +237,7 @@ SpinBox::Arrow SpinBox::arrowAt(Point point) const {
 }
 
 void SpinBox::paintOver(PaintContext& context) {
+    if (!buttons_) return;
     paint::Painter& p = context.painter;
     const LineEditStyle& s = field_->style();
     const bool enabled = enabledInTree();

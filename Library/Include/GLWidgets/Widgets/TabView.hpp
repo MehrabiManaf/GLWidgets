@@ -49,6 +49,9 @@ public:
     std::size_t count() const { return tabs_.size(); }
     std::optional<std::size_t> current() const { return current_; }
     void setCurrent(std::size_t index);
+    // A hidden strip leaves the entire viewport to the page. Only setCurrent changes pages.
+    void setTabBarVisible(bool visible);
+    bool tabBarVisible() const;
     const LocalizedText& title(std::size_t index) const { return tabs_[index].title; }
     void setTitle(std::size_t index, LocalizedText title);
     // What shows by the mouse over the tab (its title when none, if it is cut).

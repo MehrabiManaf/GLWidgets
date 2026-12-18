@@ -369,7 +369,14 @@ void TabView::step(int by) {
     setCurrent(static_cast<std::size_t>(((at + by) % n + n) % n));
 }
 
+void TabView::setTabBarVisible(bool visible) {
+    bar_->setVisible(visible);
+}
+
+bool TabView::tabBarVisible() const { return bar_->visible(); }
+
 void TabView::onPreviewKey(KeyEvent& event) {
+    if (!tabBarVisible()) return;
     // Ctrl+Tab and Ctrl+Page Down: the next tab (from the last, the first); with Shift, or Page Up, the one before
     using platform::Key;
     using platform::KeyModifiers;
@@ -450,7 +457,7 @@ void TabView::requestClose(std::size_t index) {
 }
 
 Rect TabView::tabRect(std::size_t index) const {
-    if (index >= bar_->children().size())
+    if (!tabBarVisible() || index >= bar_->children().size())
         return {};
     const Rect b = bar_->children()[index]->bounds();
     const Rect bar = bar_->bounds();
@@ -462,7 +469,7 @@ void TabView::onStyleChanged() {
 }
 
 Size TabView::measureContent(Size available) {
-    const float bar = style().tabHeight;
+    const float bar = tabBarVisible() ? style().tabHeight : 0;
     bar_->measure({available.width, bar});
     // as big as its biggest page: the same whichever is shown
     Size page;
@@ -477,7 +484,7 @@ Size TabView::measureContent(Size available) {
 }
 
 void TabView::arrangeContent(const Rect& content) {
-    const float bar = style().tabHeight;
+    const float bar = tabBarVisible() ? style().tabHeight : 0;
     const bool rtl = rightToLeft();
     bar_->arrange({content.x, content.y, content.width, bar});
     const Rect below{content.x + edge, content.y + bar, std::max(0.0f, content.width - 2 * edge),
@@ -487,6 +494,7 @@ void TabView::arrangeContent(const Rect& content) {
 }
 
 void TabView::paint(PaintContext& context) {
+    if (!tabBarVisible()) return;
     std::optional<Rect> active;
     if (current_)
         active = tabRect(*current_);

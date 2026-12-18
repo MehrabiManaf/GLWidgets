@@ -1301,6 +1301,26 @@ TEST(aSparklineOfAMillionValuesDrawsWhatItsPixelsShow) {
     CHECK(c.paint() < 600 * 24);
 }
 
+TEST(aLiveGaugeRetargetsBeforeTheAnimationStep) {
+    using namespace std::chrono_literals;
+    tests::testScheduler().setAnimationsEnabled(true);
+    {
+        Shown<Gauge> c(Gauge::Props{.sweep = 90, .unit = "km/h", .needle = true});
+        for (int i = 0; i < 32; ++i) {
+            tests::testScheduler().post([&] {
+                c.chart->setValue(80);
+                c.chart->setValue(90);
+            });
+            tests::advance(16ms);
+            CHECK(c.paint() > 0);
+        }
+        CHECK(c.chart->shownValue() > 75);
+        tests::advance(1s);
+        CHECK(c.chart->shownValue() == 90);
+    }
+    tests::testScheduler().setAnimationsEnabled(false);
+}
+
 TEST(aGaugeEasesToItsValueColoredByItsBand) {
     const Color good{0, 1, 0, 1}, high{1, 0, 0, 1};
     tests::testScheduler().setAnimationsEnabled(true);

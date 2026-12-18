@@ -37,7 +37,8 @@ double Gauge::shownValue() const {
 void Gauge::setValue(double value) {
     if (value == value_)
         return;
-    from_ = shownValue();
+    // Updates may arrive before the scheduler ticks for the next frame.
+    from_ += (value_ - from_) * progress_.sample();
     value_ = value;
     const Duration duration = transition();
     if (duration <= Duration::zero()) {
@@ -163,8 +164,10 @@ void Gauge::paint(PaintContext& context) {
     paint::Painter& p = context.painter;
     const ChartStyle& s = style();
     const ChartRange range = props_.range.span() > 0 ? props_.range : ChartRange{props_.range.low, props_.range.low + 1};
-    const float sweep = std::clamp(props_.sweep, 10.0f, 360.0f) * pi / 180;
-    const float start = pi / 2 + (2 * pi - sweep) / 2;          // open at the bottom, as much on each side
+    const float sweepDegrees = std::clamp(props_.sweep, 10.0f, 360.0f);
+    const float sweep = sweepDegrees * pi / 180;
+    const float degrees = props_.startAngle.value_or(270 - sweepDegrees / 2);
+    const float start = std::fmod(std::fmod(degrees, 360.0f) + 360, 360.0f) * pi / 180;
     const auto angleOf = [&](double v) {
         return start + static_cast<float>(std::clamp((v - range.low) / range.span(), 0.0, 1.0)) * sweep;
     };
@@ -182,14 +185,30 @@ void Gauge::paint(PaintContext& context) {
     for (float a = 0; a < 4 * pi; a += pi / 2)
         if (a > start && a < start + sweep)
             reach(a);
-    // under its middle: its value's unit (and with a needle, its value); under the ends: theirs
+    // Fit the dial and its readout together. On a short or rotated arc the hub may
+    // be on the edge of the plot, so the readout gets a separate centered row.
     const float line = textSize("0").height;
-    const float under = (props_.ends ? line + 4 : 0) + (props_.needle ? 2 * line + 8 : 0);
-    const float radius = std::max(0.0f, std::min(area.width / (right - left), (area.height - under) / (bottom - top)) - 1);
-    if (radius < 8)
-        return;
-    // across the middle of its room, at the top of it (under its title)
-    const Point at{area.x + area.width / 2 - radius * (left + right) / 2, area.y - radius * top};
+    const float unitHeight = props_.unit.empty() ? 0 : line + 2;
+    const bool below = props_.startAngle.has_value() || bottom < 0.55f ||
+                       (props_.needle && (sweep > 1.55f * pi || std::min(area.width, area.height) < 6 * (line + unitHeight)));
+    if (props_.needle) {
+        left = std::min(left, -0.2f);
+        right = std::max(right, 0.2f);
+        top = std::min(top, -0.2f);
+        bottom = std::max(bottom, 0.2f);
+    }
+    const bool ends = props_.ends && sweep < 2 * pi - 0.01f && area.height > 4 * line + unitHeight;
+    const float width = right - left, height = bottom - top;
+    const float available = area.height - (ends ? line + 4 : 0);
+    const float scale = below || props_.needle ? 0.22f : 0.42f;
+    const auto font = [&](float r) { return std::clamp(r * scale, s.fontSize, 64.0f); };
+    float radius = std::min(area.width / width, available / height) - 2;
+    if (below) {
+        const float caption = textSize("0", font(std::max(0.0f, radius))).height + unitHeight + 6;
+        radius = std::min(radius, (available - caption) / height - 2);
+    }
+    if (radius < 8) return;
+    const Point at{area.center().x - radius * (left + right) / 2, area.y + 1 - radius * top};
     const float thickness = std::clamp(props_.thickness, 0.02f, 1.0f) * radius;
     const float inner = radius - thickness;
     // coming in (Chart::beginEntrance): the dial as one piece standing on its bottom, its value sweeping up from its low
@@ -226,36 +245,41 @@ void Gauge::paint(PaintContext& context) {
     if (a1 > start + 1e-4f)
         paintArc(p, at, inner, radius, start, a1 - start, 0, color);
 
-    // a needle from its middle to the value, a hub over its root
-    const float valueSize = std::clamp(radius * (props_.needle ? 0.22f : 0.42f), s.fontSize, 64.0f);
-    float hubRadius = 0;
-    if (props_.needle) {
-        hubRadius = paintNeedle(context, at, a1, inner - std::max(2.0f, thickness * 0.18f) - s.gap - 2, radius, color);
-        // the value under the hub, the unit under that
-        const float y = at.y + hubRadius + 6;
-        drawText(context, format(shown), {at.x, y}, s.title, valueSize, {0.5f, 0});
-        if (!props_.unit.empty())
-            drawText(context, props_.unit, {at.x, y + textSize("0", valueSize).height}, s.text, 0, {0.5f, 0});
-    } else {
-        // the value in its middle (its middle: the hole's, lowered to its line when it is a half circle), the unit under it
-        const float unitHeight = props_.unit.empty() ? 0 : line;
-        const float middle = bottom < 0.3f ? at.y - textSize("0", valueSize).height / 2 - unitHeight : at.y;
-        drawText(context, format(shown), {at.x, middle - unitHeight / 2}, s.title, valueSize, {0.5f, 0.5f});
-        if (!props_.unit.empty())
-            drawText(context, props_.unit, {at.x, middle + textSize("0", valueSize).height / 2 - unitHeight / 2 + 2}, s.text, 0,
-                     {0.5f, 0});
+    if (props_.needle)
+        paintNeedle(context, at, a1, std::max(4.0f, inner - std::max(2.0f, thickness * 0.18f) - s.gap - 2), radius, color);
+
+    const std::string number = format(shown);
+    float valueSize = font(radius);
+    const float room = below ? area.width : inner * 1.6f;
+    const float textWidth = textSize(number, valueSize).width;
+    if (textWidth > room && room > 0) valueSize *= room / textWidth;
+    const float valueHeight = textSize(number, valueSize).height;
+    const float x = area.center().x;
+    const float y = below ? dial.bottom() + 4 : props_.needle ? at.y + radius * 0.10f + 3
+                                                             : at.y - (valueHeight + unitHeight) / 2;
+    drawText(context, number, {x, y}, s.title, valueSize, {0.5f, 0});
+    if (!props_.unit.empty()) {
+        const float unitWidth = textSize(props_.unit).width;
+        const float unitSize = unitWidth > room ? s.fontSize * room / unitWidth : s.fontSize;
+        drawText(context, props_.unit, {x, y + valueHeight + 2}, s.text, unitSize, {0.5f, 0});
     }
 
-    // its range's ends, under the arc's
-    if (props_.ends && sweep < 2 * pi - 0.01f) {
-        const auto end = [&](float a, double v) {
-            const float r = (inner + radius) / 2;
-            // a round end without decimals
-            const std::string text = format_ ? format_(v) : v == std::floor(v) ? formatNumber(v, 0) : format(v);
-            drawText(context, text, {at.x + std::cos(a) * r, at.y + std::sin(a) * r + thickness / 2 + 3}, s.text, 0, {0.5f, 0});
+    if (ends) {
+        const auto label = [&](double v) {
+            return format_ ? format_(v) : v == std::floor(v) ? formatNumber(v, 0) : format(v);
         };
-        end(start, range.low);
-        end(start + sweep, range.high);
+        const auto low = label(range.low), high = label(range.high);
+        const float lowHalf = textSize(low).width / 2, highHalf = textSize(high).width / 2;
+        if (2 * (lowHalf + highHalf) + 6 <= area.width) {
+            const float inset = std::min(radius * 0.75f, area.width * 0.40f);
+            const float lowX = std::max(area.x + lowHalf, x - std::max(inset, lowHalf + 3));
+            const float highX = std::min(area.right() - highHalf, x + std::max(inset, highHalf + 3));
+            const float base = (below ? y + valueHeight + unitHeight : dial.bottom()) + 3;
+            if (highX - lowX > lowHalf + highHalf) {
+                drawText(context, low, {lowX, base}, s.text, 0, {0.5f, 0});
+                drawText(context, high, {highX, base}, s.text, 0, {0.5f, 0});
+            }
+        }
     }
     if (coming)
         placeArriving(p, mark, arrived(0), dial, Point{dial.center().x, dial.bottom()}, {0, -1});

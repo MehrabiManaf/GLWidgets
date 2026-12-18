@@ -3,6 +3,9 @@
 #include "Check.hpp"
 #include "TestUi.hpp"
 #include <GLWidgets/Widgets/ImageView.hpp>
+#include <GLWidgets/Widgets/ColorPicker.hpp>
+#include <GLWidgets/Widgets/Dialog.hpp>
+#include <GLWidgets/Widgets/LineEdit.hpp>
 #include <GLWidgets/Widgets/ProgressBar.hpp>
 #include <GLWidgets/Widgets/RadioButton.hpp>
 #include <GLWidgets/Widgets/Slider.hpp>
@@ -111,4 +114,60 @@ TEST(imageViewsKeepTheLastValidPictureAndUploadItOnlyOnce) {
     CHECK(tests::testContext().images->count() == count + 1);
     view.clear();
     CHECK(view.imageSize().empty() && tests::testContext().images->count() == count);
+}
+
+TEST(colorHexUsesSrgbBytesAndOptionalTrailingAlpha) {
+    CHECK(colorHex(*colorFromHex("08aBfF")) == "#08ABFF");
+    CHECK(colorHex(*colorFromHex("#08aBfF4f", true), true) == "#08ABFF4F");
+    CHECK(colorHex(*colorFromHex("000000", true), true) == "#000000FF");
+    CHECK(!colorFromHex("#ff00ff00") && !colorFromHex("#fffff") && !colorFromHex("12fg00"));
+}
+
+TEST(theColorPickerCommitsOnlyOnAcceptAndRestoresTheOriginal) {
+    tests::FakeHost host;
+    UiRoot root{tests::testContext(), &host};
+    std::vector<std::string> changes;
+    auto picker = std::make_unique<ColorPicker>(ColorPicker::Props{
+        .alpha = true, .onChanged = [&](Color color) { changes.push_back(colorHex(color, true)); }});
+    auto& view = *picker;
+    root.setContent(std::move(picker));
+    view.setColor({1, 0, 0, .5f});
+    for (const bool accept : {false, true}) {
+        view.click();
+        CHECK(host.open().size() == 1 && host.open().front()->modal);
+        auto& popup = host.open().front()->root;
+        auto& dialog = dynamic_cast<Dialog&>(*popup.content());
+        auto& editor = *dialog.children()[1];
+        paint::DrawList draw;
+        popup.paint(draw);
+        const auto click = [&](Point pt) {
+            for (bool down : {true, false})
+                popup.dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, down, 1, editor.mapToRoot(pt)});
+        };
+        click({104, 106});
+        auto& hex = dynamic_cast<LineEdit&>(*editor.children()[3]);
+        CHECK(hex.text() == "#FFFFFF80");
+        click({280, 54});
+        CHECK(hex.text() == "#FF000080");
+        click({230, 106});
+        CHECK(hex.text() == "#80000080");
+        CHECK(changes.empty());
+        dialog.close(accept ? 0u : 1u);
+    }
+    CHECK(changes.size() == 1 && changes.front() == "#80000080");
+}
+
+TEST(draggingFromBlackPicksAVisibleColorAndKeepsTrackingOutsideTheWheel) {
+    UiRoot root{tests::testContext()};
+    Color picked;
+    root.setContent(makeColorEditor({0, 0, 0}, [&](Color c) { picked = c; }));
+    root.setSize({414, 344});
+    root.layout();
+    root.dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, true, 1, {205, 106}});
+    CHECK(colorHex(picked) == "#FF0000");
+    root.dispatch(platform::MouseMoved{1, {-30, 106}});
+    CHECK(colorHex(picked) == "#00FFFF");
+    root.dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, false, 1, {-30, 106}});
+    root.dispatch(platform::MouseMoved{1, {104, 106}});
+    CHECK(colorHex(picked) == "#00FFFF");
 }

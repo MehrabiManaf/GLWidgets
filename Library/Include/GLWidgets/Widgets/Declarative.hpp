@@ -40,6 +40,7 @@
 #include <GLWidgets/Widgets/Panel.hpp>
 #include <GLWidgets/Widgets/ScrollArea.hpp>
 #include <GLWidgets/Widgets/SearchField.hpp>
+#include <GLWidgets/Widgets/ColorPicker.hpp>
 #include <GLWidgets/Widgets/ProgressBar.hpp>
 #include <GLWidgets/Widgets/RadioButton.hpp>
 #include <GLWidgets/Widgets/Slider.hpp>
@@ -238,6 +239,10 @@ inline Element<glw::LineEdit> LineEdit(glw::LineEdit::Props props) {
 
 inline Element<glw::SearchField> SearchField(glw::SearchField::Props props) {
     return make<glw::SearchField>(std::move(props));
+}
+
+inline Element<glw::ColorPicker> ColorPicker(glw::ColorPicker::Props props) {
+    return make<glw::ColorPicker>(std::move(props));
 }
 
 inline Element<glw::ProgressBar> ProgressBar(glw::ProgressBar::Props props) {

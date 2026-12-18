@@ -58,6 +58,9 @@ public:
         label_ = part(std::move(tip.text));
         note_ = part(std::move(tip.note));
     }
+    // Application shutdown can destroy popup roots before their owners,
+    // without sending the normal windowClosing notification.
+    ~ToolTipView() override { onWindowClosing(); }
     void detach() { gone_ = nullptr; }
 
 protected:

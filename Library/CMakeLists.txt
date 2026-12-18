@@ -64,6 +64,7 @@ add_library(GLWidgets ${GLW_LIB_TYPE}
     Source/Widgets/Icon.cpp
     Source/Widgets/ImageStore.cpp
     Source/Widgets/ImageView.cpp
+    Source/Widgets/ColorPicker.cpp
     Source/Widgets/ItemEditor.cpp
     Source/Widgets/ItemModel.cpp
     Source/Widgets/IndexSet.cpp

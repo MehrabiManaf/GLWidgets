@@ -221,6 +221,24 @@ TEST(elidedPassiveLabelsOfferTheirFullTextWithoutTakingClicks) {
     CHECK(!label.elided() && host.open().empty());
 }
 
+TEST(aTooltipMayBeDestroyedBeforeItsOwnerOnShutdown) {
+    tests::FakeHost host;
+    UiRoot root(tests::testContext(), &host);
+    auto target = std::make_unique<Widget>();
+    target->setToolTip("Command");
+    root.setContent(std::move(target));
+    root.setSize({160, 40});
+    root.layout();
+    root.dispatch(platform::MouseMoved{1, {10, 10}});
+    tests::advance(501ms);
+    CHECK(host.open().size() == 1);
+    host.popups.clear();
+    root.dispatch(platform::MouseCrossed{1, false});
+    root.dispatch(platform::MouseMoved{1, {10, 10}});
+    tests::advance(501ms);
+    CHECK(host.open().size() == 1);
+}
+
 TEST(aTooltipShowsAfterADelayAndGoesWhenTheMouseDoesSomething) {
     tests::FakeHost host;
     UiRoot root(tests::testContext(), &host);
