@@ -738,7 +738,8 @@ void UiRoot::mouseButton(const platform::MouseButtonChanged& e) {
         while (focusable && !(focusable->focusable_ && focusable->enabledInTree()))
             focusable = focusable->parent_;
         setFocus(focusable);
-        if (Widget* handler = route(target, event, e.position))
+        // A press handler may have released the mouse while opening a dialog.
+        if (Widget* handler = route(target, event, e.position); handler && buttonsDown_ > 0)
             capture_ = handler;
         return;
     }

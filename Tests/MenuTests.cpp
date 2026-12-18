@@ -235,6 +235,33 @@ TEST(aComboBoxGoneWhileItsListIsOpenIsNotToldItClosed) {
     }
 }
 
+TEST(openingADialogOnPressReleasesTheMouseInItsOwner) {
+    struct Opener final : Widget {
+        void onMouse(MouseEvent& event) override {
+            if (event.type == MouseEventType::Press) {
+                event.handled = true;
+                showMessage(*this, "Confirm", "Continue?", {"OK"});
+            }
+        }
+    };
+    Menued m;
+    m.content->setLayout(std::make_unique<StackLayout>(Orientation::Horizontal));
+    auto& opener = m.content->add(std::make_unique<Opener>());
+    opener.setMinimumSize({100, 40});
+    int clicked = 0;
+    auto& button = m.content->add(std::make_unique<Button>("Next", [&] { ++clicked; }));
+    m.root.layout();
+    m.root.dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, true, 1, opener.mapToRoot({5, 5})});
+    CHECK(m.popups().size() == 1);
+    if (m.popups().empty()) return;
+    // The owner's release is filtered while the dialog is modal.
+    auto& dialog = static_cast<Dialog&>(*m.popup(0).content());
+    Menued::click(m.popup(0), dialog.button(0)->mapToRoot({10, 10}));
+    CHECK(m.popups().empty());
+    Menued::click(m.root, button.mapToRoot({10, 10}));
+    CHECK(clicked == 1 && m.popups().empty());
+}
+
 TEST(aDialogIsClosedByItsButtonsEnterAndEscape) {
     Menued m;
     std::vector<std::optional<std::size_t>> closed;

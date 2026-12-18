@@ -150,6 +150,9 @@ bool showDialog(Widget& from, DialogOptions options) {
                                       .modal = true});
     if (!opened)
         return false;
+    // A dialog can open on mouse-down. Its owner will miss the matching
+    // release while the modal window handles input, even without a focus change.
+    root->releaseMouse();
     static_cast<Dialog*>(opened->content())->focusFirst();
     return true;
 }
