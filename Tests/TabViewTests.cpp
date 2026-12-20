@@ -75,8 +75,10 @@ TEST(aTabViewShowsThePageOfTheTabClicked) {
     CHECK(t.pages[2]->visible() && !t.pages[0]->visible() && !t.pages[1]->visible());
     const float bar = t.view->style().tabHeight;
     CHECK(t.pages[2]->bounds().y == bar && t.pages[2]->bounds().height == 300 - bar - 1);
-    // the tabs side by side from the start
-    CHECK(t.view->tabRect(0).x == 0 && t.view->tabRect(1).x == t.view->tabRect(0).right());
+    // A raised stack leaves the same shoulder before the first tab as DockTabs.
+    const auto& style = t.view->style();
+    const float lead = style.islandBevel.relief > 0 ? style.cornerRadius + style.islandBevel.roundness + 2 : 0;
+    CHECK(t.view->tabRect(0).x == lead && t.view->tabRect(1).x == t.view->tabRect(0).right());
     t.click(t.middleOf(0));
     CHECK(t.view->current() == 0 && t.pages[0]->visible() && !t.pages[2]->visible());
     CHECK((t.currents == std::vector<std::optional<std::size_t>>{0}));

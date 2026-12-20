@@ -17,6 +17,8 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,8 @@ struct Shortcut {
     bool empty() const { return key == platform::Key::Unknown; }
     // As menus show it: "Ctrl+Shift+S" ("⌘⇧S" on macOS).
     GLW_EXPORT std::string text() const;
+    // Portable notation for settings, e.g. Ctrl+Shift+S or F5. An empty string clears the shortcut.
+    static GLW_EXPORT std::optional<Shortcut> parse(std::string_view text);
     // Pressed by this key event.
     bool matches(platform::Key k, platform::KeyModifiers m) const {
         using platform::KeyModifiers;
@@ -56,6 +60,8 @@ public:
     void setToolTip(LocalizedText text);
     const LocalizedText& toolTip() const { return toolTip_; }
 
+    void setVisible(bool visible);
+    bool visible() const { return visible_; }
     void setEnabled(bool enabled);
     bool enabled() const { return enabled_; }
     // Checkable: triggering it checks or unchecks it (a check mark in a menu, a button pressed in a toolbar).
@@ -79,6 +85,7 @@ private:
     Icon icon_;
     Shortcut shortcut_;
     LocalizedText toolTip_;
+    bool visible_ = true;
     bool enabled_ = true;
     bool checkable_ = false;
     bool checked_ = false;

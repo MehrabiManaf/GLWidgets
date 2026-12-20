@@ -13,10 +13,15 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 
 namespace glw {
 
 namespace {
+
+constexpr auto visibleItems = std::views::filter([](const auto& item) {
+    return !item.action || item.action->visible();
+});
 
 constexpr float separatorWidth = 9;
 constexpr float parkedAt = -100000;     // where what does not fit waits: out of sight, out of the mouse's way
@@ -85,6 +90,7 @@ void ToolButton::update() {
         const std::string shortcut = action_->shortcut().text();
         setToolTip(LocalizedText(shortcut.empty() ? text : text + " (" + shortcut + ")"));
     }
+    setVisible(action_->visible());
     setEnabled(action_->enabled());
     invalidateLayout();
 }
@@ -237,7 +243,7 @@ void ToolBar::addItem(std::unique_ptr<Widget> widget, std::shared_ptr<Action> ac
 std::vector<std::shared_ptr<Action>> ToolBar::overflow() const {
     std::vector<std::shared_ptr<Action>> result;
     for (const Item& item : items_) {
-        if (!item.shown && item.action)
+        if (!item.shown && item.action && item.action->visible())
             result.push_back(item.action);
     }
     return result;
@@ -325,7 +331,7 @@ Size ToolBar::sizeHint() const {
 Size ToolBar::leastSize() const {
     if (!wrapping_) return Widget::leastSize();
     Size result{24, 24};
-    for (const auto& item : items_) {
+    for (const auto& item : items_ | visibleItems) {
         if (!item.widget) continue;
         auto least = item.widget->minimumLayoutSize();
         if (auto* button = dynamic_cast<ToolButton*>(item.widget)) {
@@ -349,7 +355,7 @@ Size ToolBar::greatestSize(Size available) const {
     for (float side = 48; side >= 24; --side) {
         float x = s.padding, y = s.padding, rowHeight = side;
         bool fits = true;
-        for (const auto& item : items_) {
+        for (const auto& item : items_ | visibleItems) {
             auto size = item.widget ? item.widget->desiredSize() : Size{separatorWidth, 0};
             if (auto* button = dynamic_cast<ToolButton*>(item.widget))
                 size = button->sizeForButton(side, side * (2.0f / 3.0f));
@@ -380,7 +386,7 @@ Size ToolBar::measureContent(Size available) {
         if (vertical) std::swap(available.width, available.height);
         const float width = std::min(640.0f, available.width);
         float x = s.padding, y = s.padding, rowHeight = 24;
-        for (const auto& item : items_) {
+        for (const auto& item : items_ | visibleItems) {
             auto size = item.widget ? item.widget->measure({unbounded, unbounded}) : Size{separatorWidth, 0};
             // Preferred size stays compact as the actual buttons grow with the panel.
             if (auto* button = dynamic_cast<ToolButton*>(item.widget))
@@ -403,7 +409,7 @@ Size ToolBar::measureContent(Size available) {
     }
     const ToolBarStyle& s = style();
     float width = 0, height = buttonSize();
-    for (const Item& item : items_) {
+    for (const Item& item : items_ | visibleItems) {
         const Size size = item.widget ? item.widget->measure({unbounded, unbounded}) : Size{separatorWidth, 0};
         width += (orientation_ == Orientation::Horizontal ? size.width : size.height) + s.spacing;
         height = std::max(height, orientation_ == Orientation::Horizontal ? size.height : size.width);
@@ -447,7 +453,7 @@ void ToolBar::arrangeContent(const Rect& viewport) {
         for (float candidate = 48; candidate >= 24; --candidate) {
             float x = s.padding, y = s.padding, rowHeight = candidate;
             bool fits = true;
-            for (const auto& item : items_) {
+            for (const auto& item : items_ | visibleItems) {
                 auto size = item.widget ? item.widget->desiredSize() : Size{separatorWidth, 0};
                 if (auto* button = dynamic_cast<ToolButton*>(item.widget))
                     size = button->sizeForButton(candidate, candidate * (2.0f / 3.0f));
@@ -464,12 +470,12 @@ void ToolBar::arrangeContent(const Rect& viewport) {
             if (fits) { side = candidate; break; }
         }
         setButtonSizes(side, side * (2.0f / 3.0f));
-        for (auto& item : items_)
+        for (auto& item : items_ | visibleItems)
             if (item.widget) item.widget->measure({unbounded, unbounded});
         const auto more = layoutSize(more_->measure({unbounded, unbounded}));
         float testX = s.padding, testY = s.padding, testHeight = buttonSize();
         bool allFit = true;
-        for (const auto& item : items_) {
+        for (const auto& item : items_ | visibleItems) {
             const auto size = fitControl(item.widget, layoutSize(item.widget ? item.widget->desiredSize() : Size{separatorWidth, 0}), buttonSize());
             if (testX > s.padding && testX + size.width + s.padding > content.width) {
                 testX = s.padding;
@@ -483,7 +489,7 @@ void ToolBar::arrangeContent(const Rect& viewport) {
         // Determine each row's thickness before placing its preferred-size controls.
         std::vector<float> rowHeights{buttonSize()};
         float rowX = s.padding;
-        for (const auto& item : items_) {
+        for (const auto& item : items_ | visibleItems) {
             const auto size = fitControl(item.widget, layoutSize(item.widget ? item.widget->desiredSize() : Size{separatorWidth, 0}), buttonSize());
             if (rowX > s.padding && rowX + size.width + s.padding > content.width) {
                 rowX = s.padding;
@@ -495,7 +501,7 @@ void ToolBar::arrangeContent(const Rect& viewport) {
         std::size_t row = 0;
         float x = s.padding, y = s.padding, rowHeight = rowHeights.front();
         bool fits = true;
-        for (auto& item : items_) {
+        for (auto& item : items_ | visibleItems) {
             const auto size = fitControl(item.widget, layoutSize(item.widget ? item.widget->desiredSize() : Size{separatorWidth, 0}), buttonSize());
             if (x > s.padding && x + size.width + s.padding > content.width) {
                 x = s.padding;
@@ -521,12 +527,12 @@ void ToolBar::arrangeContent(const Rect& viewport) {
         const auto& s = style();
         const float moreHeight = more_->measure({unbounded, unbounded}).height;
         float total = 0;
-        for (const auto& item : items_) total += (item.widget ? item.widget->desiredSize().height : separatorWidth) + s.spacing;
+        for (const auto& item : items_ | visibleItems) total += (item.widget ? item.widget->desiredSize().height : separatorWidth) + s.spacing;
         const bool all = total - s.spacing <= content.height - 2 * s.padding;
         const float limit = content.height - s.padding - (all ? 0 : moreHeight + s.spacing);
         float y = s.padding;
         bool fits = true;
-        for (auto& item : items_) {
+        for (auto& item : items_ | visibleItems) {
             const float h = item.widget ? item.widget->desiredSize().height : separatorWidth;
             fits = fits && y + h <= limit;
             item.shown = fits;
@@ -543,14 +549,14 @@ void ToolBar::arrangeContent(const Rect& viewport) {
     const bool rtl = rightToLeft();
     const float moreWidth = more_->measure({unbounded, unbounded}).width;
     float total = 0;
-    for (const Item& item : items_)
+    for (const Item& item : items_ | visibleItems)
         total += (item.widget ? item.widget->desiredSize().width : separatorWidth) + s.spacing;
     // all of them, or as many as fit before the menu of the others
     const bool all = total - s.spacing <= content.width - 2 * s.padding;
     const float limit = all ? content.width - s.padding : content.width - s.padding - moreWidth - s.spacing;
     float x = s.padding;
     bool fits = true;
-    for (Item& item : items_) {
+    for (Item& item : items_ | visibleItems) {
         const Size size = item.widget ? item.widget->desiredSize() : Size{separatorWidth, 0};
         fits = fits && x + size.width <= limit;
         item.shown = fits;
@@ -579,7 +585,7 @@ void ToolBar::paint(PaintContext& context) {
     paint::Painter& p = context.painter;
     const Rect all{0, 0, size().width, size().height};
     p.fillRect(all, s.background);
-    for (const Item& item : items_) {
+    for (const Item& item : items_ | visibleItems) {
         if (!item.widget && item.shown && wrapping_) {
             if (dockedVertically())
                 p.fillRect({rightToLeft() ? size().width - item.y - buttonSize() + 6 : item.y + 6, std::round(item.x), buttonSize() - 12, 1}, s.separator);

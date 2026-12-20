@@ -1192,7 +1192,7 @@ void DockTabs::arrangeContent(const Rect& content) {
     const float grip = title_ ? std::min(titleGrip, line.width - tools) : 0.0f;
     // a raised stack's tabs: the first after its rounded corner (a folder's tab off it), not over it
     const DockStyle& s = style();
-    const float lead = !compactToolbarHeader() && s.islandBevel.relief > 0 ? std::min(s.cornerRadius + s.islandBevel.roundness + 2, line.width / 4) : 0.0f;
+    const float lead = compactToolbarHeader() ? 0.0f : tabs::leadingInset(s, line.width);
     const float tabs = std::max(0.0f, line.width - tools - grip - lead);
     arrangeInCell(*bar_, {rtl ? line.right() - lead - tabs : line.x + lead, line.y, tabs, full}, rtl);
     // the panel inside the stack's edge (drawn under it: what reaches its side or bottom would cover it)

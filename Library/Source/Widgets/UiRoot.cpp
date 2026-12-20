@@ -627,7 +627,7 @@ void UiRoot::dispatch(const platform::Event& event) {
                        if (!key.handled && e.pressed) {
                            for (const auto& [owner, actions] : std::vector(shortcuts_)) {
                                for (const std::shared_ptr<Action>& action : actions) {
-                                   if (!key.handled && action->enabled() && action->shortcut().matches(e.key, e.modifiers)) {
+                                   if (!key.handled && action->visible() && action->enabled() && action->shortcut().matches(e.key, e.modifiers)) {
                                        key.handled = true;
                                        action->trigger();
                                    }

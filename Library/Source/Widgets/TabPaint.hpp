@@ -6,6 +6,7 @@
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/Theme.hpp>
 
+#include <algorithm>
 #include <optional>
 
 namespace glw {
@@ -15,6 +16,11 @@ struct PaintContext;
 namespace tabs {
 
 constexpr float selectedTabTop = 3;     // dips between the bar's top and the top of the tab shown, among others
+
+// Leave room for the rounded shoulder of a raised stack, on the leading side in either direction.
+inline float leadingInset(const DockStyle& style, float width) {
+    return style.islandBevel.relief > 0 ? std::min(style.cornerRadius + style.islandBevel.roundness + 2, width / 4) : 0.0f;
+}
 
 // A tab's face, `size` big at its own 0, 0: shown (`active`) or not, under the mouse or pressed. A raised stack's tab shown
 // (islandBevel) is drawn by its stack (paintStack): nothing here.

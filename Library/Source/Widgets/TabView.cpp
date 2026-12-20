@@ -486,7 +486,8 @@ Size TabView::measureContent(Size available) {
 void TabView::arrangeContent(const Rect& content) {
     const float bar = tabBarVisible() ? style().tabHeight : 0;
     const bool rtl = rightToLeft();
-    bar_->arrange({content.x, content.y, content.width, bar});
+    const float lead = tabs::leadingInset(style(), content.width);
+    bar_->arrange({content.x + (rtl ? 0 : lead), content.y, content.width - lead, bar});
     const Rect below{content.x + edge, content.y + bar, std::max(0.0f, content.width - 2 * edge),
                      std::max(0.0f, content.height - bar - edge)};
     if (current_)

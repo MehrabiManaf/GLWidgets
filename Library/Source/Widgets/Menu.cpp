@@ -385,6 +385,7 @@ private:
 // What an item shows from its action where it says nothing of its own, its text without its mnemonic's &, and so on in its
 // submenu: the texts translated here, once (a menu is open a moment).
 void resolve(std::vector<MenuItem>& items, const Translator& translator) {
+    std::erase_if(items, [](const MenuItem& item) { return item.action && !item.action->visible(); });
     for (MenuItem& item : items) {
         if (const std::shared_ptr<Action> action = item.action) {
             if (item.text.source.empty())
@@ -411,6 +412,7 @@ UiRoot* open(Widget& from, const Rect& anchor, std::vector<MenuItem> items, floa
     if (!host)
         return nullptr;
     resolve(items, root->context().translator);
+    if (items.empty()) return nullptr;
     UiRoot* opened = host->openPopup({.content = std::make_unique<MenuView>(std::move(items), nullptr, minimumWidth, std::move(options.onClosed),
                                                                           std::move(options.onAcross)),
                                       .anchor = from.transformToRoot().map(anchor),

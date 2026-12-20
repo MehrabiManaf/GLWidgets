@@ -15,6 +15,7 @@
 #include <GLWidgets/Widgets/Menu.hpp>
 #include <GLWidgets/Widgets/SearchPopup.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
+#include <GLWidgets/Widgets/ToolBar.hpp>
 
 #include <functional>
 #include <memory>
@@ -64,6 +65,35 @@ struct Menued {
 };
 
 } // namespace
+
+TEST(hiddenActionsAreAbsentFromMenusToolbarsAndShortcuts) {
+    using namespace glw::platform;
+    Menued m;
+    auto action = std::make_shared<Action>("Save", [&] { m.log += "save"; });
+    auto shortcut = Shortcut::parse(" Ctrl + shift + S ");
+    CHECK(shortcut && shortcut->matches(Key::S, KeyModifiers::Control | KeyModifiers::Shift));
+    CHECK(!Shortcut::parse("Ctrl+Ctrl+Q") && !Shortcut::parse("Ctrl+") && !Shortcut::parse("Unknown"));
+    CHECK(Shortcut::parse("")->empty());
+    action->setShortcut(*shortcut);
+    auto toolbar = std::make_unique<ToolBar>();
+    auto& button = toolbar->addAction(action);
+    auto* tools = toolbar.get();
+    m.root.setContent(std::move(toolbar));
+    m.root.layout();
+    const auto width = tools->desiredSize().width;
+    const auto press = [&] { m.root.dispatch(KeyChanged{1, Key::S, shortcut->modifiers, true, false}); };
+    press();
+    action->setVisible(false);
+    m.root.layout();
+    press();
+    CHECK(!button.visible() && tools->desiredSize().width < width && tools->overflow().empty());
+    CHECK(!showContextMenu(*tools, {}, {{.action = action}}));
+    CHECK(m.log == "save");
+    action->setVisible(true);
+    m.root.layout();
+    press();
+    CHECK(button.visible() && m.log == "savesave");
+}
 
 TEST(lightMenuUsesOriginalArtworkUntilTheRowIsHighlighted) {
     IconAtlas atlas(1, 256);

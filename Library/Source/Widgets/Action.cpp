@@ -39,6 +39,42 @@ std::string keyName(platform::Key key) {
 
 } // namespace
 
+std::optional<Shortcut> Shortcut::parse(std::string_view text) {
+    using platform::Key;
+    using platform::KeyModifiers;
+    const auto trim = [](std::string_view s) {
+        while (!s.empty() && s.front() == ' ') s.remove_prefix(1);
+        while (!s.empty() && s.back() == ' ') s.remove_suffix(1);
+        return s;
+    };
+    const auto same = [](std::string_view a, std::string_view b) {
+        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + 32 : int(c); };
+        return std::ranges::equal(a, b, [&](char x, char y) { return lower(x) == lower(y); });
+    };
+    Shortcut result;
+    text = trim(text);
+    if (text.empty()) return result;
+    for (auto pos = text.find('+'); pos != text.npos; pos = text.find('+')) {
+        const auto token = trim(text.substr(0, pos));
+        KeyModifiers mod;
+        if (same(token, "Ctrl") || same(token, "Control")) mod = KeyModifiers::Control;
+        else if (same(token, "Shift")) mod = KeyModifiers::Shift;
+        else if (same(token, "Alt")) mod = KeyModifiers::Alt;
+        else if (same(token, "Win") || same(token, "Super") || same(token, "Cmd")) mod = KeyModifiers::Super;
+        else return {};
+        if (platform::hasAny(result.modifiers, mod)) return {};
+        result.modifiers = result.modifiers | mod;
+        text = trim(text.substr(pos + 1));
+    }
+    if (same(text, "Delete")) text = "Del";
+    if (same(text, "Insert")) text = "Ins";
+    if (same(text, "Escape")) text = "Esc";
+    for (int i = int(Key::A); i <= int(Key::PageDown); ++i) {
+        if (same(text, keyName(Key(i)))) return Shortcut{Key(i), result.modifiers};
+    }
+    return {};
+}
+
 std::string Shortcut::text() const {
     using platform::KeyModifiers;
     if (empty())
@@ -106,6 +142,12 @@ void Action::setToolTip(LocalizedText text) {
     changed();
 }
 
+void Action::setVisible(bool visible) {
+    if (visible_ == visible) return;
+    visible_ = visible;
+    changed();
+}
+
 void Action::setEnabled(bool enabled) {
     if (enabled == enabled_)
         return;
@@ -126,7 +168,7 @@ void Action::setChecked(bool checked) {
 }
 
 void Action::trigger() {
-    if (!enabled_)
+    if (!enabled_ || !visible_)
         return;
     if (checkable_)
         setChecked(!checked_);
