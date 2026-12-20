@@ -57,6 +57,7 @@ namespace glw {
 class Layout;
 class UiRoot;
 struct UiContext;
+struct Theme;
 class Scheduler;
 
 inline constexpr float unbounded = std::numeric_limits<float>::infinity();
@@ -194,6 +195,8 @@ struct ToolTip {
 class GLW_EXPORT Widget {
 public:
     Widget();
+    // Theme for this subtree only. Pass nullptr to inherit the enclosing theme again.
+    void setThemeOverride(std::shared_ptr<const Theme> theme);
     virtual ~Widget();
     Widget(const Widget&) = delete;
     Widget& operator=(const Widget&) = delete;
@@ -408,10 +411,14 @@ private:
     friend class UiRoot;
     void setRootOfTree(UiRoot* root);
     void notifyRootChanged();
+    void updateContext(bool rootChanged);
     void notifyVisibleChanged(bool visible);
 
     Widget* parent_ = nullptr;
     UiRoot* uiRoot_ = nullptr;                          // set on the root's content only
+    struct ThemeOverride;
+    std::unique_ptr<ThemeOverride> themeOverride_;
+    const UiContext* ui_ = nullptr;
     std::vector<std::unique_ptr<Widget>> children_;
     std::unique_ptr<Layout> layout_;
 

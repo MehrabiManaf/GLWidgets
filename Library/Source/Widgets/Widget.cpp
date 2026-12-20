@@ -17,6 +17,26 @@ void PaintContext::drawText(const text::TextLayout& layout, Point origin, Color 
     text::drawText(painter, ui.atlas, layout, origin, color, spans);
 }
 
+struct Widget::ThemeOverride {
+    std::shared_ptr<const Theme> theme;
+    std::optional<UiContext> local;
+};
+
+void Widget::setThemeOverride(std::shared_ptr<const Theme> theme) {
+    if (!theme && !themeOverride_) return;
+    if (theme && themeOverride_ && theme == themeOverride_->theme) return;
+    auto previous = std::move(themeOverride_);
+    if (theme) {
+        themeOverride_ = std::make_unique<ThemeOverride>();
+        themeOverride_->theme = std::move(theme);
+    }
+    if (root()) {
+        updateContext(false);
+        invalidateLayout();
+        invalidatePaint();
+    }
+}
+
 Widget::Widget() = default;
 Widget::~Widget() = default;
 
@@ -72,10 +92,24 @@ void Widget::setRootOfTree(UiRoot* root) {
 }
 
 void Widget::notifyRootChanged() {
-    measureDirty_ = arrangeDirty_ = true;       // what it measured with was another root's
-    onRootChanged();
+    updateContext(true);
+}
+
+void Widget::updateContext(bool rootChanged) {
+    ui_ = parent_ ? parent_->ui_ : uiRoot_ ? &uiRoot_->context() : nullptr;
+    if (themeOverride_) {
+        auto& local = themeOverride_->local;
+        if (ui_) {
+            local.emplace(*ui_);
+            local->theme = *themeOverride_->theme;
+            ui_ = &*local;
+        } else local.reset();
+    }
+    measureDirty_ = arrangeDirty_ = true;
+    if (rootChanged) onRootChanged();
+    else onStyleChanged();
     for (const auto& child : children_)
-        child->notifyRootChanged();
+        child->updateContext(rootChanged);
 }
 
 // ---- geometry ----
@@ -115,8 +149,7 @@ Scheduler* Widget::scheduler() const {
 }
 
 const UiContext* Widget::context() const {
-    const UiRoot* r = root();
-    return r ? &r->context() : nullptr;
+    return ui_;
 }
 
 std::string Widget::translate(const LocalizedText& text) const {

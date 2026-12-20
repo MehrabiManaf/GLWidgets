@@ -37,9 +37,11 @@ public:
 
     bool active = false, hot = false, pressed = false, closeHot = false;
 
+    const DockStyle& faceStyle() const { return active ? view_.style() : view_.inactiveTabStyle(); }
+
     // Its title's color, as it is now.
     void showState() {
-        const DockStyle& s = view_.style();
+        const DockStyle& s = faceStyle();
         label_->setColor(active || hot ? s.text : s.mutedText);
         invalidatePaint();
     }
@@ -58,7 +60,7 @@ protected:
         return {text.width, std::max(text.height, view_.style().tabHeight)};
     }
     void paint(PaintContext& context) override {
-        const DockStyle& s = view_.style();
+        const DockStyle& s = faceStyle();
         tabs::paintTab(context, s, size(), active, {.hovered = hot, .pressed = pressed && hot});
         if (closable_ && (hot || active))
             tabs::paintClose(context, s, closeRect(), closeHot);

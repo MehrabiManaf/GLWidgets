@@ -21,9 +21,9 @@ constexpr float shortcutGap = 40;       // between a text and its shortcut
 constexpr float arrowRoom = 20;         // a submenu's arrow, at the end side
 constexpr float separatorHeight = 9;
 
-const MenuStyle& menuStyle(const Widget& widget) {
-    if (const UiRoot* r = widget.root())
-        return r->context().theme.menu;
+const MenuStyle& menuStyle(const UiContext* ui) {
+    if (ui)
+        return ui->theme.menu;
     static const MenuStyle unstyled = Theme::dark().menu;
     return unstyled;
 }
@@ -65,7 +65,7 @@ public:
 
 protected:
     Size measureContent(Size) override {
-        const MenuStyle& s = menuStyle(*this);
+        const MenuStyle& s = menuStyle(this->context());
         float text = 0, shortcut = 0, height = 2 * s.padding;
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             const Row& row = rows_[i];
@@ -80,7 +80,7 @@ protected:
     }
 
     void arrangeContent(const Rect& content) override {
-        const MenuStyle& s = menuStyle(*this);
+        const MenuStyle& s = menuStyle(this->context());
         const bool rtl = rightToLeft();
         const float width = content.width;
         const float end = width - textInset - (arrows_ ? arrowRoom : 0);
@@ -102,7 +102,7 @@ protected:
     }
 
     void paint(PaintContext& context) override {
-        const MenuStyle& s = menuStyle(*this);
+        const MenuStyle& s = menuStyle(this->context());
         paint::Painter& p = context.painter;
         const bool rtl = rightToLeft();
         const float width = size().width;
@@ -240,7 +240,7 @@ protected:
     void onRootChanged() override { onStyleChanged(); }
 
     void onStyleChanged() override {
-        const MenuStyle& s = menuStyle(*this);
+        const MenuStyle& s = menuStyle(this->context());
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             const MenuItem& item = items_[i];
             if (!item.icon.empty() && item.enabled) {
@@ -332,7 +332,7 @@ private:
         if (!host)
             return;
         // beside the item, its first item level with it
-        const MenuStyle& s = menuStyle(*this);
+        const MenuStyle& s = menuStyle(this->context());
         const Point corner = mapToRoot({0, rows_[index].y - s.padding});
         UiRoot* opened = host->openPopup({.content = std::make_unique<MenuView>(items_[index].items, this, 0.0f, nullptr),
                                           .anchor = {corner.x, corner.y, size().width, rows_[index].height + 2 * s.padding},

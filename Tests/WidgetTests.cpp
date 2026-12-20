@@ -74,6 +74,38 @@ std::unique_ptr<Widget> stack(Orientation orientation, float spacing = 0) {
 
 } // namespace
 
+TEST(aThemeOverrideIsLocalToItsSubtreeDuringLayoutAndPaint) {
+    struct Sample : Widget {
+        const UiContext* painted = nullptr;
+        const UiContext* current() const { return context(); }
+        void paint(PaintContext& ctx) override { painted = &ctx.ui; }
+    };
+    UiRoot root(context());
+    auto content = stack(Orientation::Vertical);
+    auto& page = content->add(std::make_unique<Widget>());
+    auto& child = page.add(std::make_unique<Sample>());
+    auto& sibling = content->add(std::make_unique<Sample>());
+    child.setMinimumSize({60, 20});
+    sibling.setMinimumSize({60, 20});
+    page.setThemeOverride(std::make_shared<Theme>(Theme::of(ColorScheme::Light, ThemeStyle::Fluid)));
+    root.setContent(std::move(content));
+    root.setSize({200, 80});
+    root.layout();
+    paint::DrawList list;
+    root.paint(list);
+    CHECK(child.current() != &root.context());
+    CHECK(!child.current()->theme.isDark());
+    CHECK(child.painted == child.current());
+    CHECK(sibling.painted == &root.context());
+    page.setThemeOverride({});
+    CHECK(child.current() == &root.context());
+    page.setThemeOverride(std::make_shared<Theme>(Theme::dark()));
+    auto detached = page.removeChild(child);
+    CHECK(child.current() == nullptr);
+    sibling.add(std::move(detached));
+    CHECK(child.current() == &root.context());
+}
+
 TEST(aLabelClipsTextToItsOwnContent) {
     UiRoot root(context());
     auto contents = stack(Orientation::Vertical);
@@ -88,6 +120,26 @@ TEST(aLabelClipsTextToItsOwnContent) {
     const float right = label.mapToRoot({label.size().width - 3, 0}).x;
     CHECK(!list.commands.empty());
     CHECK(std::ranges::all_of(list.commands, [right](const auto& command) { return command.clip.right() <= right; }));
+}
+
+TEST(aFixedWindowFrameHasNoResizeEdgesOrMaximizeButton) {
+    FakeHost host;
+    UiRoot root(context(), &host);
+    auto frame = std::make_unique<WindowFrame>(nullptr, false);
+    auto* window = frame.get();
+    root.setContent(std::move(frame));
+    root.setSize({480, 320});
+    root.layout();
+    CHECK(!window->maximizable());
+    CHECK(root.windowHitTest({479, 319}) == HitArea::Client);
+    const auto hasMaximize = [](auto& self, const Widget& widget) -> bool {
+        if (auto* button = dynamic_cast<const WindowButton*>(&widget))
+            return button->kind() == WindowButtonKind::Maximize;
+        for (auto& child : widget.children())
+            if (self(self, *child)) return true;
+        return false;
+    };
+    CHECK(!hasMaximize(hasMaximize, *window));
 }
 
 TEST(aMenuInTheTitleBarReservesSpaceForItsSeparator) {

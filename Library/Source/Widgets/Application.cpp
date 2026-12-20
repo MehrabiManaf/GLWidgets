@@ -864,13 +864,14 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
                                 owner ? owner->localContext_ : nullptr),
       root_(localContext_ ? *localContext_ : *app.impl_->context, this), owner_(owner) {
     Application::Impl& impl = *app.impl_;
+    resizable_ = options.resizable;
     if (options.theme) localContext_->theme = *options.theme;
     if (const auto* dock = dynamic_cast<const DockArea*>(content.get()))
         floatingDock_ = dock->floating();
     title_ = options.title;
     window_ = impl.platform->createWindow({.title = impl.translator->resolve(title_),
                                            .size = options.size,
-                                           .resizable = !overlay,
+                                           .resizable = resizable_ && !overlay,
                                            .borderless = options.customChrome || overlay,
                                            .position = options.position,
                                            .tool = owner != nullptr,
@@ -880,7 +881,7 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
     surface_ = impl.device->createSurface(*window_);
     root_.setLayoutDirection(impl.layoutDirection());
     if (options.customChrome && !overlay) {
-        auto frame = std::make_unique<WindowFrame>(std::move(content));
+        auto frame = std::make_unique<WindowFrame>(std::move(content), resizable_);
         frame->titleBar().setTitle(title_);
         frame_ = frame.get();
         root_.setContent(std::move(frame));
@@ -888,7 +889,11 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
     } else {
         root_.setContent(std::move(content));
     }
-    window_->setResizeConstraint([this](Size proposed) {
+    if (!resizable_) {
+        window_->setMaximizable(false);
+        window_->setMinimumSize(options.size);
+        window_->setMaximumSize(options.size);
+    } else window_->setResizeConstraint([this](Size proposed) {
         const auto* content = root_.content();
         if (!content) return proposed;
         const auto minimum = content->minimumLayoutSize();
@@ -1138,7 +1143,7 @@ void Window::minimizeWindow() {
 }
 
 void Window::keepLeast() {
-    if (popup_ || tooltip_)
+    if (!resizable_ || popup_ || tooltip_)
         return;
     const Widget* content = root_.content();
     window_->setMaximizable(!content || content->maximizable());
@@ -1187,7 +1192,7 @@ bool Window::fullScreen() const {
 }
 
 void Window::toggleMaximizeWindow() {
-    if (root_.content() && !root_.content()->maximizable()) return;
+    if (!resizable_ || (root_.content() && !root_.content()->maximizable())) return;
     if (window_->state() == platform::WindowState::Maximized)
         window_->restore();
     else

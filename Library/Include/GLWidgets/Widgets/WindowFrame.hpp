@@ -68,8 +68,8 @@ private:
 
 class GLW_EXPORT WindowFrame : public Widget {
 public:
-    explicit WindowFrame(std::unique_ptr<Widget> content = nullptr);
-    bool maximizable() const override { return !content_ || content_->maximizable(); }
+    explicit WindowFrame(std::unique_ptr<Widget> content = nullptr, bool resizable = true);
+    bool maximizable() const override { return resizable_ && (!content_ || content_->maximizable()); }
     Size greatestSize(Size available = {unbounded, unbounded}) const override;
 
     TitleBar& titleBar() { return *titleBar_; }
@@ -93,6 +93,7 @@ protected:
 
 private:
     TitleBar* titleBar_ = nullptr;
+    bool resizable_;
     Widget* content_ = nullptr;
     MenuBar* menuBar_ = nullptr;
     ToolBar* toolBar_ = nullptr;

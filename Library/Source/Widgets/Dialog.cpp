@@ -14,9 +14,9 @@ namespace glw {
 
 namespace {
 
-const DialogStyle& dialogStyle(const Widget& widget) {
-    if (const UiRoot* r = widget.root())
-        return r->context().theme.dialog;
+const DialogStyle& dialogStyle(const UiContext* ui) {
+    if (ui)
+        return ui->theme.dialog;
     static const DialogStyle unstyled = Theme::dark().dialog;
     return unstyled;
 }
@@ -70,12 +70,12 @@ void Dialog::close(std::optional<std::size_t> button) {
 
 Size Dialog::measureContent(Size available) {
     // not wider than the style says: its text wraps
-    available.width = std::min(available.width, dialogStyle(*this).maximumWidth - padding().horizontal());
+    available.width = std::min(available.width, dialogStyle(this->context()).maximumWidth - padding().horizontal());
     return Widget::measureContent(available);
 }
 
 void Dialog::paint(PaintContext& context) {
-    const DialogStyle& s = dialogStyle(*this);
+    const DialogStyle& s = dialogStyle(this->context());
     const Rect all{0, 0, size().width, size().height};
     paintPopupBackground(context.painter, all, root() ? root()->windowRadius() : 0.0f, s.background, s.border, s.bevel);
 }
@@ -104,13 +104,13 @@ void Dialog::onStyleChanged() {
 }
 
 void Dialog::applyStyle() {
-    const UiRoot* r = root();
-    if (!r)
+    const UiContext* ui = context();
+    if (!ui)
         return;
     // the default button in the accent color
     if (defaultButton_ < buttons_.size()) {
-        const Palette& p = r->context().theme.palette;
-        ButtonStyle accent = r->context().theme.button;
+        const Palette& p = ui->theme.palette;
+        ButtonStyle accent = ui->theme.button;
         accent.background = {.normal = p.accent, .hovered = Color{p.accent.r, p.accent.g, p.accent.b, 0.9f},
                              .pressed = Color{p.accent.r, p.accent.g, p.accent.b, 0.8f}, .disabled = p.disabledText};
         accent.border = {.normal = p.accent};

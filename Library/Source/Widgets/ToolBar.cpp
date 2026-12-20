@@ -27,9 +27,9 @@ constexpr float separatorWidth = 9;
 constexpr float parkedAt = -100000;     // where what does not fit waits: out of sight, out of the mouse's way
 constexpr float textGap = 6;            // between a button's icon and its text
 
-const ToolBarStyle& toolStyle(const Widget& widget) {
-    if (const UiRoot* r = widget.root())
-        return r->context().theme.toolBar;
+const ToolBarStyle& toolStyle(const UiContext* ui) {
+    if (ui)
+        return ui->theme.toolBar;
     static const ToolBarStyle unstyled = Theme::dark().toolBar;
     return unstyled;
 }
@@ -76,7 +76,7 @@ ToolButton::~ToolButton() {
 }
 
 const ToolBarStyle& ToolButton::style() const {
-    return toolStyle(*this);
+    return toolStyle(this->context());
 }
 
 void ToolButton::update() {
@@ -210,7 +210,7 @@ ToolBar::~ToolBar() {
 }
 
 const ToolBarStyle& ToolBar::style() const {
-    return toolStyle(*this);
+    return toolStyle(this->context());
 }
 
 ToolButton& ToolBar::addAction(std::shared_ptr<Action> action, bool showText) {

@@ -46,6 +46,8 @@ struct WindowOptions {
     bool customChrome = true;
     // A fixed theme for this window, its popups and floating docks. Empty follows the application.
     std::shared_ptr<const Theme> theme;
+    // Keep the requested window size, including custom chrome, and omit maximize and resize handles.
+    bool resizable = true;
 };
 
 // A window of the application, showing a widget tree. Made by Application::openWindow, which keeps it.
@@ -123,6 +125,7 @@ private:
     std::unique_ptr<rhi::Texture> offscreenDepth_;
     std::unique_ptr<rhi::Texture> backdrop_;
     Window* owner_ = nullptr;                           // a tool window's, a popup's
+    bool resizable_ = true;
     bool floatingDock_ = false;
     float dockDragOpacity_ = 1;
     void applyDockOpacity();

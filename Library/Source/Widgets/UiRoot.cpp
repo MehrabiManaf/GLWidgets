@@ -440,13 +440,14 @@ void UiRoot::paintForeground(const Later& later, PaintContext& context) {
     }
 }
 
-void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visible, std::vector<Later>* later,
+void UiRoot::paintTree(Widget& widget, PaintContext& inherited, const Rect& visible, std::vector<Later>* later,
                        const MotionPass* pass) {
     // Leave room for the parts that paint outside their bounds, such as a focus ring or a shadow.
     constexpr float overhang = 24;
     if ((!widget.visible_ && !(widget.parent_ && widget.parent_->paintsHiddenChild(widget))) ||
         !widget.bounds_.inflated(overhang).intersects(visible))
         return;
+    PaintContext context{inherited.painter, widget.ui_ ? *widget.ui_ : inherited.ui};
     paint::Painter& painter = context.painter;
     if (later) {
         auto arrival = widget.parent_ ? widget.parent_->childArrival(widget) : std::nullopt;
@@ -464,6 +465,12 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
         return;
     }
 
+    // Deferred animations may start inside a themed subtree.
+    const bool scoped = &context.ui != &inherited.ui;
+    if (scoped) {
+        painter.setReliefBricks(context.ui.theme.reliefBricks);
+        painter.setGlassReliefs(context.ui.theme.glassReliefs);
+    }
     // Labels stay on their controls. Charts own their piece motion, and the
     // rows and headers of an item viewport move together as one readable surface.
     const Arrival* controls = pass && !pass->page && pass->motion.usesControlMotion() ? &pass->motion : nullptr;
@@ -518,6 +525,10 @@ void UiRoot::paintTree(Widget& widget, PaintContext& context, const Rect& visibl
         placeDockPage(painter, overlay, widget, *controls, box, pass->source);
     else if (controls)
         placeControl(painter, overlay, widget, *controls, box, pass->panel, pass->source);
+    if (scoped) {
+        painter.setReliefBricks(inherited.ui.theme.reliefBricks);
+        painter.setGlassReliefs(inherited.ui.theme.glassReliefs);
+    }
 }
 
 // ---- finding widgets ----

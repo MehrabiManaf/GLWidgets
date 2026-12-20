@@ -64,6 +64,8 @@ public:
     void setOnCloseRequested(std::function<void(std::size_t)> handler) { props_.onCloseRequested = std::move(handler); }
     void setOnMoved(std::function<void(std::size_t, std::size_t)> handler) { props_.onMoved = std::move(handler); }
     const DockStyle& style() const;
+    // Inactive tabs can follow the surrounding workspace while the selected tab belongs to the page.
+    virtual const DockStyle& inactiveTabStyle() const { return style(); }
 
     // The tab's place in the view (its coordinates), as arranged: for a test, or a popup by it.
     Rect tabRect(std::size_t index) const;

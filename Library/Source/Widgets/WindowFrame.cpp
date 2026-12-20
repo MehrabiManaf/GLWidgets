@@ -146,10 +146,12 @@ void TitleBar::onStyleChanged() {
     if (title_)
         title_->setColor(ui->theme.titleBar.title);
     // the order of the system: close first at the start (macOS), close last at the end (elsewhere)
-    const std::vector<WindowButtonKind> order =
+    std::vector<WindowButtonKind> order =
         ui->theme.frame.buttonsAtStart
             ? std::vector{WindowButtonKind::Close, WindowButtonKind::Minimize, WindowButtonKind::Maximize}
             : std::vector{WindowButtonKind::Minimize, WindowButtonKind::Maximize, WindowButtonKind::Close};
+    if (parent() && !parent()->maximizable())
+        std::erase(order, WindowButtonKind::Maximize);
     std::vector<WindowButtonKind> current;
     for (const auto& child : buttons_->children())
         current.push_back(static_cast<const WindowButton&>(*child).kind());
@@ -210,7 +212,7 @@ void TitleBar::paint(PaintContext& context) {
 
 // ---- frame ----
 
-WindowFrame::WindowFrame(std::unique_ptr<Widget> content) {
+WindowFrame::WindowFrame(std::unique_ptr<Widget> content, bool resizable) : resizable_(resizable) {
     setLayout(std::make_unique<StackLayout>(Orientation::Vertical));
     titleBar_ = &add(std::make_unique<TitleBar>());
     setContent(std::move(content));
@@ -314,7 +316,7 @@ std::optional<platform::HitArea> WindowFrame::frameHitArea(Point p) const {
     using platform::HitArea;
     const UiHost* host = hostOf(*this);
     const UiContext* ui = context();
-    if (!host || !ui || host->windowState() != platform::WindowState::Normal)
+    if (!resizable_ || !host || !ui || host->windowState() != platform::WindowState::Normal)
         return std::nullopt;
     const float border = ui->theme.frame.resizeBorder;
     const Size s = size();
