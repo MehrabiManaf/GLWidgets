@@ -34,10 +34,11 @@ jobs:
       - name: Install build tools and SDL3's dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config \
+          sudo apt-get install -y ninja-build pkg-config meson libexpat1-dev libxml2-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
             libwayland-dev wayland-protocols libdecor-0-dev libegl1-mesa-dev libdrm-dev libgbm-dev \
             libdbus-1-dev libibus-1.0-dev libudev-dev libfontconfig-dev
+      - uses: ./.github/actions/wayland-scanner
       - name: Configure
         run: cmake --preset unix-release -DGLW_WARNINGS_AS_ERRORS=ON
       - name: Build
@@ -54,10 +55,11 @@ jobs:
       - name: Install build tools and SDL3's dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config \
+          sudo apt-get install -y ninja-build pkg-config meson libexpat1-dev libxml2-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
             libwayland-dev wayland-protocols libdecor-0-dev libegl1-mesa-dev libdrm-dev libgbm-dev \
             libdbus-1-dev libibus-1.0-dev libudev-dev libfontconfig-dev
+      - uses: ./.github/actions/wayland-scanner
       - name: Configure
         run: cmake --preset unix-debug -DGLW_WARNINGS_AS_ERRORS=ON
       - name: Build
