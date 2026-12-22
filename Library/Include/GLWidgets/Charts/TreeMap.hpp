@@ -34,7 +34,7 @@ struct TreeMapNode {
     std::vector<TreeMapNode> children;
 
     // Its value, or its children's together.
-    double total() const;
+    GLW_EXPORT double total() const;
 };
 
 class GLW_EXPORT TreeMap : public Chart {
