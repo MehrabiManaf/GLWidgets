@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install build tools
-        run: brew install ninja
+        run: command -v ninja || brew install ninja
       - name: Configure
         run: cmake --preset unix-release -DGLW_WARNINGS_AS_ERRORS=ON
       - name: Build
