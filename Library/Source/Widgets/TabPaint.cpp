@@ -4,12 +4,40 @@
 
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
+#include <GLWidgets/Widgets/Docking.hpp>
+#include <GLWidgets/Widgets/Panel.hpp>
+#include <GLWidgets/Widgets/TabView.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 #include <GLWidgets/Widgets/Widget.hpp>
 
 #include <algorithm>
 
 namespace glw::tabs {
+
+DockStyle surfaceStyle(const Widget& stack, const DockStyle& style) {
+    // Alternate two tones on nested stacks. A card or a different form
+    // palette starts a new surface, and a hidden tab strip paints no slab.
+    bool nested = false;
+    for (auto* parent = stack.parent(); parent; parent = parent->parent()) {
+        if (const auto* card = dynamic_cast<const Card*>(parent)) {
+            if (card->style().background == style.background) nested = !nested;
+            break;
+        }
+        if (const auto* view = dynamic_cast<const TabView*>(parent)) {
+            if (!view->tabBarVisible()) continue;
+            if (view->style().background != style.background) break;
+        } else if (const auto* dock = dynamic_cast<const DockTabs*>(parent)) {
+            if (dock->style().background != style.background) break;
+        } else continue;
+        nested = !nested;
+    }
+    if (!nested) return style;
+    auto result = style;
+    const auto tint = [&](Color face) { return mix(face, withAlpha(style.text, face.a), 0.085f); };
+    result.background = tint(style.background);
+    result.selectedTab = tint(style.selectedTab);
+    return result;
+}
 
 void paintTab(PaintContext& context, const DockStyle& s, Size size, bool active, const VisualState& state) {
     paint::Painter& p = context.painter;

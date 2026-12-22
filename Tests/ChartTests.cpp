@@ -129,6 +129,107 @@ TEST(chartDecorationsMoveAndKeepLegendItemsClickable) {
     CHECK(c.chart->plot.left() > 0 && near(c.chart->plot.right(), 600));
 }
 
+TEST(wrappedLegendsLeaveRoomForThePlotAndScrollToTheLastItem) {
+    class ManySeries final : public Chart {
+    public:
+        Rect plot;
+        std::size_t clicked = 0;
+    private:
+        void paint(PaintContext& context) override { plot = paintFrame(context); }
+        std::vector<LegendItem> legendItems() const override {
+            return std::vector<LegendItem>(150, LegendItem{"Series", Color{1, 0, 0}, true});
+        }
+        void legendItemClicked(std::size_t index) override { clicked = index; }
+        void onMouse(MouseEvent& event) override { legendMouse(event); }
+    };
+    for (bool rtl : {false, true}) {
+        for (auto location : {Chart::LegendLocation::Top, Chart::LegendLocation::Bottom}) {
+            Shown<ManySeries> c;
+            if (rtl) c.root.setLayoutDirection(LayoutDirection::RightToLeft);
+            c.chart->setLegendPlacement(location, Alignment::End);
+            for (float width : {600.f, 330.f}) {
+                c.root.setSize({width, 400});
+                c.paint();
+                CHECK(c.chart->plot.height >= 400.f * 2 / 3 && c.chart->plot.height < 400);
+                const float inset = tests::testContext().theme.scrollBar.width + 5;
+                const Point last{rtl ? inset : width - inset,
+                    location == Chart::LegendLocation::Bottom ? 393.f : c.chart->plot.top() - 15};
+                c.wheel(last, -100);
+                c.paint();
+                c.chart->clicked = 0;
+                c.button(platform::MouseButton::Left, true, last);
+                c.button(platform::MouseButton::Left, false, last);
+                CHECK(c.chart->clicked == 149);
+            }
+        }
+    }
+}
+
+TEST(sideLegendsScrollWithoutChangingWhichPieSliceAClickToggles) {
+    for (bool rtl : {false, true}) {
+        for (auto side : {Chart::LegendLocation::Start, Chart::LegendLocation::End}) {
+            Shown<PieChart> c;
+            if (rtl) c.root.setLayoutDirection(LayoutDirection::RightToLeft);
+            c.chart->setLegendPlacement(side, Alignment::Center);
+            std::vector<PieSlice> parts;
+            for (int i = 0; i < 100; ++i)
+                parts.push_back(leaf("Entry " + std::to_string(i), 1));
+            c.chart->setSlices(parts);
+            c.paint();
+            const float inset = tests::testContext().theme.scrollBar.width + 5;
+            const float x = side == Chart::LegendLocation::Start ? 5 : 600 - inset;
+            const Point top{rtl ? 600 - x : x, 7}, bottom{top.x, 393};
+            const auto click = [&](Point at) {
+                c.button(platform::MouseButton::Left, true, at);
+                c.button(platform::MouseButton::Left, false, at);
+                c.paint();
+            };
+            c.wheel(bottom, -100);
+            c.paint();
+            click(bottom);
+            CHECK(!c.chart->sliceVisible(99) && c.chart->sliceVisible(0));
+            click(bottom);
+            CHECK(c.chart->sliceVisible(99));
+            c.wheel(top, 100);
+            c.paint();
+            click(top);
+            CHECK(!c.chart->sliceVisible(0));
+        }
+    }
+}
+
+TEST(sideLegendThumbDragsAndResetsWhenTheListFitsOrTheLevelChanges) {
+    Shown<PieChart> c;
+    c.chart->setLegendPlacement(Chart::LegendLocation::End, Alignment::Start);
+    std::vector<PieSlice> parts;
+    for (int i = 0; i < 80; ++i)
+        parts.push_back(leaf("File " + std::to_string(i), 1));
+    parts.front() = group("Folder", parts);
+    c.chart->setSlices(parts);
+    c.paint();
+    const float x = 600 - tests::testContext().theme.scrollBar.width - 5;
+    const auto click = [&](float y) {
+        c.button(platform::MouseButton::Left, true, {x, y});
+        c.button(platform::MouseButton::Left, false, {x, y});
+        c.paint();
+    };
+    c.drag({597, 6}, {597, 399});
+    click(393);
+    CHECK(!c.chart->sliceVisible(79));
+    c.chart->setFocus({0});
+    c.paint();
+    click(7);
+    CHECK(!c.chart->sliceVisible(0));
+    c.wheel({x, 20}, -100);
+    c.paint();
+    c.root.setSize({600, 4000});
+    c.paint();
+    c.root.setSize({600, 400});
+    c.paint();
+    click(7);
+    CHECK(c.chart->sliceVisible(0));
+}
+
 TEST(chartPaletteReferencesFollowStyleChanges) {
     class PalettePie final : public PieChart {
     public:

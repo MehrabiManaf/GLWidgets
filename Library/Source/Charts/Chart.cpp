@@ -8,6 +8,7 @@
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Text/TextLayout.hpp>
 #include <GLWidgets/Widgets/Bevel.hpp>
+#include <GLWidgets/Widgets/ScrollBar.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
 #include <algorithm>
@@ -38,6 +39,32 @@ Rect takeBand(Rect& area, float height, bool bottom) {
 }
 
 } // namespace
+
+// Allocate the scroll state only for a legend taller than its viewport.
+struct Chart::LegendScroll {
+    explicit LegendScroll(Chart& owner) : chart(owner) {}
+
+    Chart& chart;
+    Rect viewport;
+    double offset = 0, limit = 0;
+    SmoothScroll motion{[this](double position) {
+        offset = std::clamp(position, 0.0, limit);
+        chart.invalidatePaint();
+    }};
+    ScrollBar bar{Orientation::Vertical, [this](double position, bool eased) {
+        if (eased) scrollTo(position);
+        else {
+            motion.stop();
+            offset = position;
+            chart.invalidatePaint();
+        }
+    }, [this] { chart.invalidatePaint(); }};
+
+    void scrollTo(double position, bool aimed = false) {
+        const auto* ui = chart.context();
+        motion.scrollTo(chart.scheduler(), offset, position, ui ? Duration(ui->theme.motion.scroll) : Duration::zero(), aimed);
+    }
+};
 
 Chart::Chart() = default;
 
@@ -100,14 +127,19 @@ void Chart::setLegendPlacement(LegendLocation location, Alignment alignment) {
     if (legendLocation_ == location && legendAlignment_ == alignment) return;
     legendLocation_ = location;
     legendAlignment_ = alignment;
-    legendRects_.clear();
+    resetLegendScroll();
     invalidatePaint();
+}
+
+void Chart::resetLegendScroll() {
+    legendRects_.clear();
+    legendScroll_.reset();
 }
 
 void Chart::setLegendVisible(bool visible) {
     if (visible != legendVisible_) {
         legendVisible_ = visible;
-        legendRects_.clear();
+        resetLegendScroll();
         invalidatePaint();
     }
 }
@@ -230,57 +262,101 @@ Rect Chart::paintFrame(PaintContext& context) {
 
 void Chart::paintLegend(PaintContext& context, Rect& area) {
     legendRects_.clear();
-    if (!legendVisible_ || area.empty()) return;
+    if (!legendVisible_ || area.empty()) {
+        legendScroll_.reset();
+        return;
+    }
     const auto items = legendItems();
-    if (items.empty()) return;
+    if (items.empty()) {
+        legendScroll_.reset();
+        return;
+    }
 
     const auto& s = style();
     const bool rtl = rightToLeft();
     const bool side = legendLocation_ == LegendLocation::Start || legendLocation_ == LegendLocation::End;
     const float rowHeight = std::max(swatchSize, textSize("Ag").height) + 4;
+    const auto itemWidth = [&](std::size_t i) { return swatchSize + legendGap + textSize(items[i].text).width; };
     std::vector<float> widths;
-    widths.reserve(items.size());
     struct Row { std::size_t first, end; float width; };
     std::vector<Row> rows;
-    float widest = 0;
-    for (std::size_t i = 0; i < items.size(); ++i) {
-        const float width = swatchSize + legendGap + textSize(items[i].text).width;
-        widths.push_back(width);
-        if (rows.empty() || side || rows.back().width + legendSpacing + width > area.width) {
-            rows.push_back({i, i + 1, width});
-        } else {
-            rows.back().end = i + 1;
-            rows.back().width += legendSpacing + width;
-        }
-        widest = std::max(widest, rows.back().width);
-    }
-
-    constexpr float gap = 8;
-    const float height = static_cast<float>(rows.size()) * rowHeight;
+    const auto& barStyle = context.ui.theme.scrollBar;
+    float barWidth = 0;
     Rect band;
     if (side) {
-        const float width = std::min(widest, area.width * 0.4f);
+        constexpr float gap = 8;
+        const float maxWidth = area.width * 0.4f;
+        if (static_cast<double>(items.size()) * rowHeight > area.height + 0.5)
+            barWidth = std::min(barStyle.width, maxWidth / 2);
+        float width = 0;
+        for (std::size_t i = 0; i < items.size() && width < maxWidth; ++i)
+            width = std::min(maxWidth, std::max(width, itemWidth(i) + barWidth));
         const float reserved = std::min(width + gap, area.width);
         const bool right = (legendLocation_ == LegendLocation::End) != rtl;
         band = {right ? area.right() - width : area.x, area.y, width, area.height};
         if (!right) area.x += reserved;
         area.width -= reserved;
     } else {
+        // Leave room for the plot. Prefer whole rows and only reflow once if
+        // the scrollbar itself consumes some of the available line width.
+        const float gap = std::min(8.0f, area.height * 0.05f);
+        const float budget = std::min(area.height * 0.5f - gap,
+            std::max(rowHeight, std::floor((area.height / 3 - gap) / rowHeight) * rowHeight));
+        widths.reserve(items.size());
+        for (std::size_t i = 0; i < items.size(); ++i) widths.push_back(itemWidth(i));
+        const auto wrap = [&](float width) {
+            rows.clear();
+            for (std::size_t i = 0; i < widths.size(); ++i) {
+                if (rows.empty() || rows.back().width + legendSpacing + widths[i] > width)
+                    rows.push_back({i, i + 1, widths[i]});
+                else {
+                    rows.back().end = i + 1;
+                    rows.back().width += legendSpacing + widths[i];
+                }
+            }
+        };
+        wrap(area.width);
+        if (static_cast<double>(rows.size()) * rowHeight > budget + 0.5) {
+            barWidth = std::min(barStyle.width, area.width / 2);
+            wrap(area.width - barWidth);
+        }
         const bool bottom = legendLocation_ == LegendLocation::Bottom;
-        band = takeBand(area, height + gap, bottom);
-        if (bottom) band.y += std::min(gap, band.height);
-        band.height = std::max(0.0f, band.height - gap);
+        band = takeBand(area, std::min(budget, static_cast<float>(rows.size()) * rowHeight) + gap, bottom);
+        if (bottom) band.y += gap;
+        band.height -= gap;
     }
-    if (band.empty()) return;
+
+    const auto count = side ? items.size() : rows.size();
+    const double height = static_cast<double>(count) * rowHeight;
+    std::size_t first = 0;
+    float y = band.y;
+    if (barWidth > 0) {
+        if (!legendScroll_) legendScroll_ = std::make_unique<LegendScroll>(*this);
+        auto& scroll = *legendScroll_;
+        scroll.viewport = band;
+        scroll.limit = height - band.height;
+        if (scroll.motion.target(scroll.offset) > scroll.limit) scroll.motion.stop();
+        scroll.offset = std::min(scroll.offset, scroll.limit);
+        const Rect track{rtl ? band.x : band.right() - barWidth, band.y, barWidth, band.height};
+        scroll.bar.place(track, height, band.height, scroll.offset, scroll.motion.target(scroll.offset), rtl, barStyle.minimumThumb);
+        if (!hovered()) scroll.bar.leave();
+        scroll.bar.paint(context, barStyle);
+        if (rtl) band.x += barWidth;
+        band.width -= barWidth;
+        first = static_cast<std::size_t>(scroll.offset / rowHeight);
+        y -= static_cast<float>(std::fmod(scroll.offset, rowHeight));
+    } else {
+        legendScroll_.reset();
+        if (side) y += alignedOffset(legendAlignment_, band.height - static_cast<float>(height));
+    }
 
     auto& p = context.painter;
     p.pushClip(band);
-    float y = band.y + (side ? alignedOffset(legendAlignment_, band.height - height) : 0);
-    for (const Row& row : rows) {
-        if (y >= band.bottom()) break;
+    for (std::size_t line = first; line < count && y < band.bottom(); ++line) {
+        const Row row = side ? Row{line, line + 1, itemWidth(line)} : rows[line];
         float x = side ? 0 : alignedOffset(legendAlignment_, band.width - row.width);
         for (std::size_t i = row.first; i < row.end; ++i) {
-            const float width = std::min(widths[i], band.width);
+            const float width = std::min(side ? row.width : widths[i], band.width);
             const Rect rect{rtl ? band.right() - x - width : band.x + x, y, width, rowHeight};
             legendRects_.push_back({rect.inflated(2).intersected(band), i});
             const float alpha = items[i].shown ? 1.0f : 0.35f;
@@ -290,7 +366,7 @@ void Chart::paintLegend(PaintContext& context, Rect& area) {
             const float tx = rtl ? sx - legendGap : sx + swatchSize + legendGap;
             drawText(context, items[i].text, {tx, rect.y + rowHeight / 2}, withAlpha(s.text, s.text.a * (items[i].shown ? 1.0f : 0.5f)),
                      0, {rtl ? 1.0f : 0.0f, 0.5f});
-            x += widths[i] + legendSpacing;
+            x += width + legendSpacing;
         }
         y += rowHeight;
     }
@@ -318,6 +394,21 @@ Chart::PlotReveal::~PlotReveal() {
 }
 
 bool Chart::legendMouse(MouseEvent& event) {
+    if (legendScroll_) {
+        auto& scroll = *legendScroll_;
+        if (scroll.bar.mouse(event)) {
+            event.handled = true;
+            return true;
+        }
+        if (event.type == MouseEventType::Wheel && scroll.viewport.contains(event.position)) {
+            const auto wheel = wheelScroll(scroll.motion, scheduler(), scroll.offset, -event.wheelDelta.y * 48,
+                                           event.wheelPrecise, scroll.limit);
+            if (wheel.moved) scroll.scrollTo(wheel.target, wheel.aimed);
+            // At an edge the surrounding scroll area can take the wheel, never the chart's zoom.
+            event.handled = wheel.moved;
+            return true;
+        }
+    }
     if (event.type != MouseEventType::Press || event.button != platform::MouseButton::Left)
         return false;
     for (const Item& item : legendRects_) {

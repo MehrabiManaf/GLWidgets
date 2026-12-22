@@ -234,6 +234,7 @@ void PieChart::setSlices(std::vector<PieSlice> slices) {
     }
     // Keep the previous slices alive until eased() has matched their sectors.
     slices_.swap(slices);
+    if (valid != focus_.size()) resetLegendScroll();
     focus_.resize(valid);
     eased();
 }
@@ -289,6 +290,7 @@ void PieChart::setStartAngle(float degrees) {
 void PieChart::setTop(std::size_t top) {
     if (props_.top == top) return;
     props_.top = top;
+    resetLegendScroll();
     eased();
 }
 
@@ -345,6 +347,7 @@ void PieChart::setFocus(std::vector<std::size_t> path) {
     fromDepth_ = lastDepth_;
     fromRings_ = lastRings_;
     focus_ = std::move(path);
+    resetLegendScroll();
     // the slice under the mouse back in its place: it is somewhere else now
     if (hovered_)
         if (const auto found = out_.find(*hovered_); found != out_.end())

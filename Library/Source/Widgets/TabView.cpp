@@ -61,7 +61,10 @@ protected:
     }
     void paint(PaintContext& context) override {
         const DockStyle& s = faceStyle();
-        tabs::paintTab(context, s, size(), active, {.hovered = hot, .pressed = pressed && hot});
+        if (active && s.islandBevel.relief <= 0)
+            tabs::paintTab(context, tabs::surfaceStyle(view_, s), size(), true, {.hovered = hot, .pressed = pressed && hot});
+        else
+            tabs::paintTab(context, s, size(), active, {.hovered = hot, .pressed = pressed && hot});
         if (closable_ && (hot || active))
             tabs::paintClose(context, s, closeRect(), closeHot);
     }
@@ -501,7 +504,7 @@ void TabView::paint(PaintContext& context) {
     std::optional<Rect> active;
     if (current_)
         active = tabRect(*current_);
-    tabs::paintStack(context, style(), size(), style().tabHeight, active, bar_->bounds());
+    tabs::paintStack(context, tabs::surfaceStyle(*this, style()), size(), style().tabHeight, active, bar_->bounds());
 }
 
 } // namespace glw

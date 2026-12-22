@@ -154,8 +154,9 @@ protected:
     private:
         paint::Painter* clipped_ = nullptr;
     };
-    // A legend's item clicked (a press on it): handled. What the charts' onMouse ask first.
+    // Overflowing legends scroll in all positions. Give the legend first chance at mouse input.
     bool legendMouse(MouseEvent& event);
+    void resetLegendScroll();
 
     // A text of one line `size` dips high (the style's font size when 0), laid out once and kept.
     const text::TextLayout* textLayout(const std::string& text, float size = 0) const;
@@ -326,6 +327,8 @@ private:
         std::size_t index;
     };
     std::vector<Item> legendRects_;                     // where its legend's items were painted
+    struct LegendScroll;
+    std::unique_ptr<LegendScroll> legendScroll_;
     std::vector<std::pair<std::size_t, ChartAnnotation>> annotations_;      // by their ids
     std::size_t nextAnnotation_ = 1;
     std::shared_ptr<ChartCursor> cursor_;

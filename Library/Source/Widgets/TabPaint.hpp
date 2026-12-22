@@ -12,10 +12,13 @@
 namespace glw {
 
 struct PaintContext;
+class Widget;
 
 namespace tabs {
 
 constexpr float selectedTabTop = 3;     // dips between the bar's top and the top of the tab shown, among others
+
+DockStyle surfaceStyle(const Widget& stack, const DockStyle& style);
 
 // Leave room for the rounded shoulder of a raised stack, on the leading side in either direction.
 inline float leadingInset(const DockStyle& style, float width) {

@@ -120,7 +120,9 @@ protected:
         if (active_ && s.tabsJoined && s.islandBevel.relief > 0 && owner_.tabArrival(index_)) {
             // While the tab is in flight it paints its face, normally joined to the stack.
             const Rect face{0, tabs::selectedTabTop, size().width, size().height - tabs::selectedTabTop};
-            paintRaised(context.painter, face, s.tabRadius, s.background, {0, 0, 0, 0}, s.islandBevel);
+            paintRaised(context.painter, face, s.tabRadius, tabs::surfaceStyle(owner_, s).background, {0, 0, 0, 0}, s.islandBevel);
+        } else if (active_ && s.islandBevel.relief <= 0) {
+            tabs::paintTab(context, tabs::surfaceStyle(owner_, s), size(), true, state);
         } else {
             tabs::paintTab(context, s, size(), active_, state);
         }
@@ -1243,7 +1245,7 @@ void DockTabs::paint(PaintContext& context) {
     const Rect row{rowAt.x, rowAt.y, bar_->size().width, bar_->size().height};
     if (pageDrop_.running())
         context.painter.pushTransform({1, {0, pageDropOffset()}});
-    tabs::paintStack(context, style(), size(), bar, activeTab, row, tabDropDepth(context.ui.theme, pageDropOffset()));
+    tabs::paintStack(context, tabs::surfaceStyle(*this, style()), size(), bar, activeTab, row, tabDropDepth(context.ui.theme, pageDropOffset()));
     if (pageDrop_.running())
         context.painter.popTransform();
 }
