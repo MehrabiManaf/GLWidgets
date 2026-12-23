@@ -6,6 +6,7 @@
 #include "ThorVG.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 
 namespace glw {
@@ -46,16 +47,31 @@ bool Picture::load(std::string_view bytes) {
     return true;
 }
 
+bool Picture::setPixels(PixelSize size, std::span<const std::uint8_t> pixels) {
+    if (size.empty() || size.width > 8192 || size.height > 8192) return false;
+    const auto count = std::size_t(size.width) * size.height;
+    if (count > 32 * 1024 * 1024 || pixels.size() != count * 4) return false;
+    pixels_.resize(count);
+    std::memcpy(pixels_.data(), pixels.data(), pixels.size());
+    size_ = rasterSize_ = size;
+    dirty_ = true;
+    return true;
+}
+
 void Picture::draw(PaintContext& context, const Rect& destination) {
     if (pixels_.empty() || !context.ui.images || destination.width <= 0 || destination.height <= 0) return;
     if (store_ != context.ui.images) releaseTexture();
     if (!texture_) {
         store_ = context.ui.images;
         texture_ = store_->make();
+        dirty_ = true;
+    }
+    if (dirty_) {
         texture_.resize(rasterSize_);
         for (int y = 0; y < rasterSize_.height; ++y)
             std::copy_n(pixels_.data() + static_cast<std::size_t>(y) * rasterSize_.width, rasterSize_.width, texture_.row(y).data());
         texture_.changed();
+        dirty_ = false;
     }
     context.painter.drawImage(destination, texture_.texture());
 }
@@ -63,6 +79,14 @@ void Picture::draw(PaintContext& context, const Rect& destination) {
 bool ImageView::setImage(std::string_view bytes) {
     const auto previous = imageSize();
     if (!picture_.load(bytes)) return false;
+    if (imageSize() == previous) invalidatePaint();
+    else invalidateLayout();
+    return true;
+}
+
+bool ImageView::setPixels(PixelSize size, std::span<const std::uint8_t> pixels) {
+    const auto previous = imageSize();
+    if (!picture_.setPixels(size, pixels)) return false;
     if (imageSize() == previous) invalidatePaint();
     else invalidateLayout();
     return true;

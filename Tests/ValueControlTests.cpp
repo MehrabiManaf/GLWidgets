@@ -137,6 +137,16 @@ TEST(imageViewsKeepTheLastValidPictureAndUploadItOnlyOnce) {
     paint::DrawList draw;
     root.paint(draw);
     CHECK(tests::testContext().images->count() == count + 1);
+    std::uint8_t pixels[]{255, 0, 0, 255, 0, 0, 127, 127};
+    CHECK(!view.setPixels({2, 2}, pixels) && view.imageSize().width == 120);
+    CHECK(view.setPixels({2, 1}, pixels));
+    root.paint(draw);
+    CHECK(view.picture().pixels()[1] == 0x7f7f0000u);
+    pixels[0] = 42;
+    CHECK(view.picture().pixels()[0] == 0xff0000ffu);
+    CHECK(view.setPixels({2, 1}, pixels));
+    root.paint(draw);
+    CHECK(view.picture().pixels()[0] == 0xff00002au);
     view.setFit(ImageView::Fit::Cover);
     root.paint(draw);
     CHECK(tests::testContext().images->count() == count + 1);
