@@ -204,6 +204,91 @@ TEST(aLogFollowsItsEndWhileItIsThere) {
     CHECK(e.edit->verticalOffset() == 0 && e.edit->lineCount() == 101);
 }
 
+TEST(logBatchesKeepTheNewestLinesWithoutRecordingUndo) {
+    Edited e;
+    auto& log = *e.edit;
+    log.append("old");
+    log.append("discarded");
+    log.undo();
+    CHECK(log.canUndo() && log.canRedo());
+    log.setReadOnly(true);
+    log.setUndoEnabled(false);
+    CHECK(!log.canUndo() && !log.canRedo());
+    log.setMaximumLineCount(3);
+    int changes = 0;
+    log.setOnChanged([&] { ++changes; });
+    const TextEdit::AppendLine batch[] = {{"first", LineTone::Muted}, {"last\r\nwarning", LineTone::Warning},
+                                         {"error", LineTone::Error}};
+    log.appendLines(batch);
+    CHECK(changes == 1 && log.text() == "last\nwarning\nerror");
+    CHECK(log.lineTone(0) == LineTone::Warning && log.lineTone(2) == LineTone::Error);
+    CHECK(!log.canUndo() && !log.canRedo());
+    log.select({1, 2}, {2, 3});
+    log.append("tail");
+    CHECK(log.text(log.selection()) == "rning\nerr");
+    log.appendLines({});
+    CHECK(changes == 2 && log.lineTone(1) == LineTone::Error);
+    log.append("first\r\nsecond\rthird\nlast\ntail", LineTone::Muted);
+    CHECK(log.text() == "third\nlast\ntail" && log.lineTone(0) == LineTone::Muted);
+    log.setMaximumLineCount(1);
+    CHECK(log.text() == "tail" && !log.hasSelection());
+    log.setMaximumLineCount(0);
+    log.setUndoEnabled(true);
+    log.appendLines(batch);
+    CHECK(log.lineCount() == 5);
+    log.undo();
+    CHECK(log.text() == "tail");
+}
+
+TEST(textLimitsKeepCompleteUtf8CharactersAndClearInvalidUndo) {
+    Edited e("first\nlast");
+    auto& log = *e.edit;
+    log.setMaximumTextBytes(5);
+    CHECK(log.text() == "last");
+    log.append("سلام");
+    CHECK(log.text() == "ام" && !log.canUndo());
+    log.setText("a\r\nb\r\nc");
+    CHECK(log.text() == "a\nb\nc");
+    log.replace({{2, 0}, {2, 1}}, "xyz");
+    CHECK(log.text() == "b\nxyz" && log.caret() == (TextPosition{1, 3}));
+    log.setMaximumTextBytes(0);
+    log.append("longer than five");
+    CHECK(log.lineCount() == 3 && log.canUndo());
+}
+
+TEST(aLogPreservesWhitespaceAndBlankEntriesAcrossBatches) {
+    Edited e;
+    auto& log = *e.edit;
+    log.setUndoEnabled(false);
+    log.setMaximumLineCount(5);
+    log.append("");
+    log.append("  \tfirst  ");
+    const TextEdit::AppendLine batch[] = {{"\tsecond \r\n"}, {" "}};
+    log.appendLines(batch);
+    CHECK(log.text() == "\n  \tfirst  \n\tsecond \n\n ");
+    log.append("tail  ");
+    CHECK(log.text() == "  \tfirst  \n\tsecond \n\n \ntail  ");
+    log.setText("");
+    log.append("   ");
+    CHECK(log.text() == "   ");
+}
+
+TEST(aBoundedLogKeepsTheScrolledTextAndFollowsItsEnd) {
+    Edited e;
+    auto& log = *e.edit;
+    log.setUndoEnabled(false);
+    log.setMaximumLineCount(60);
+    for (int i = 0; i < 80; ++i) log.append(std::to_string(i));
+    e.root.layout();
+    CHECK(log.shownLines().second == 60 && log.line(0) == "20");
+    log.setVerticalOffset(10 * log.lineHeight());
+    const auto top = log.line(log.shownLines().first);
+    log.append("80\n81");
+    e.root.layout();
+    CHECK(log.line(log.shownLines().first) == top);
+    CHECK(log.lineCount() == 60 && !log.canUndo());
+}
+
 // The lines of a log keep their tones as lines come, go or change around them.
 TEST(aLogsLinesKeepTheirTones) {
     Edited e;

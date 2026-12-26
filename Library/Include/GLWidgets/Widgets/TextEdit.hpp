@@ -26,9 +26,11 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -82,6 +84,19 @@ public:
     // as it changes); it stays scrolled to its end when it was there. An edit keeps the tones of the lines it does not
     // add (those it adds, an undo or a redo too, are Normal).
     void append(std::string_view text, LineTone tone = LineTone::Normal);
+    struct AppendLine {
+        std::string_view text;
+        LineTone tone = LineTone::Normal;
+    };
+    // Each entry can span several lines. One notification and one undo step per batch.
+    void appendLines(std::span<const AppendLine> lines);
+
+    // Zero means unlimited. Discarding old lines clears undo history. Byte counts include
+    // line separators. A single oversized line keeps the UTF-8 suffix that fits.
+    void setMaximumLineCount(std::size_t count);
+    std::size_t maximumLineCount() const { return maximumLines_; }
+    void setMaximumTextBytes(std::size_t bytes);
+    std::size_t maximumTextBytes() const { return maximumBytes_; }
     LineTone lineTone(std::size_t line) const { return line < tones_.size() ? tones_[line] : LineTone::Normal; }
     // Called after it changed (by the user or by the calls above but setText).
     void setOnChanged(std::function<void()> handler) { onChanged_ = std::move(handler); }
@@ -104,6 +119,9 @@ public:
 
     // ---- undo ----
 
+    // Disabling undo clears both histories. Read-only mode is independent of this setting.
+    void setUndoEnabled(bool enabled);
+    bool undoEnabled() const { return undoEnabled_; }
     void undo();
     void redo();
     bool canUndo() const { return !undo_.empty(); }
@@ -189,6 +207,7 @@ private:
     TextPosition apply(const Edit& edit);
     TextPosition endOf(TextPosition at, std::string_view text) const;
     void changed(std::size_t line, std::ptrdiff_t linesAdded);
+    bool trimText();
     void record(Step step);
     void edit(const TextRange& range, std::string_view text, bool typing);
     void typed(std::string_view text);
@@ -219,11 +238,14 @@ private:
     void restartBlink();
     void updateInputArea();
 
-    std::vector<std::string> lines_{std::string()};
-    std::vector<LineTone> tones_{LineTone::Normal};     // each line's (append)
+    std::deque<std::string> lines_{std::string()};
+    std::deque<LineTone> tones_{LineTone::Normal};     // each line's (append)
     TextPosition caret_, anchor_;
     std::optional<float> column_;           // where Up and Down keep the caret (dips from the text's start)
     std::vector<Step> undo_, redo_;
+    bool undoEnabled_ = true;
+    bool appendedEmptyLine_ = false;  // a blank log entry is different from an empty document
+    std::size_t maximumLines_ = 0, maximumBytes_ = 0, textBytes_ = 0;
     std::function<void()> onChanged_;
     std::function<void(std::vector<MenuItem>&)> onContextMenu_;
     void showMenu(Point at);                // its menu, at `at`

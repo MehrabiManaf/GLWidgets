@@ -45,7 +45,7 @@ std::vector<std::string> splitLines(std::string_view text) {
     }
 }
 
-std::string joined(const std::vector<std::string>& lines) {
+std::string joined(const auto& lines) {
     std::string out;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (i > 0)
@@ -87,7 +87,11 @@ const TextEditStyle& TextEdit::style() const {
 // ---- the text ----
 
 void TextEdit::setText(std::string_view text) {
-    lines_ = splitLines(text);
+    auto rows = splitLines(text);
+    lines_.assign(std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+    appendedEmptyLine_ = false;
+    textBytes_ = lines_.size() - 1;
+    for (const auto& line : lines_) textBytes_ += line.size();
     tones_.assign(lines_.size(), LineTone::Normal);
     caret_ = anchor_ = {};
     column_.reset();
@@ -95,6 +99,7 @@ void TextEdit::setText(std::string_view text) {
     redo_.clear();
     offsetY_ = 0;
     offsetX_ = 0;
+    trimText();
     changed(0, 1);          // every line again
     invalidateLayout();
 }
@@ -122,6 +127,7 @@ TextPosition TextEdit::endOf(TextPosition at, std::string_view text) const {
 }
 
 TextPosition TextEdit::apply(const Edit& edit) {
+    appendedEmptyLine_ = false;
     const TextPosition end = endOf(edit.at, edit.removed);
     std::vector<std::string> put = splitLines(edit.inserted);
     const std::string prefix = lines_[edit.at.line].substr(0, edit.at.column);
@@ -147,6 +153,8 @@ TextPosition TextEdit::apply(const Edit& edit) {
         tones_.erase(tones_.begin() + first, tones_.begin() + static_cast<std::ptrdiff_t>(edit.at.line + removedLines));
     }
     tones_[edit.at.line] = firstTone;
+    textBytes_ -= edit.removed.size();
+    textBytes_ += edit.inserted.size();
     changed(edit.at.line, added);
     return after;
 }
@@ -169,12 +177,67 @@ void TextEdit::changed(std::size_t line, std::ptrdiff_t linesAdded) {
         }
     }
     statesKnown_ = std::min(statesKnown_, line + 1);
-    if (states_.size() != lines_.size())
+    if (highlighter_ && states_.size() != lines_.size())
         states_.resize(lines_.size(), 0);
     invalidateLayout();
 }
 
+void TextEdit::setUndoEnabled(bool enabled) {
+    undoEnabled_ = enabled;
+    if (!enabled) {
+        std::vector<Step>().swap(undo_);
+        std::vector<Step>().swap(redo_);
+    }
+}
+
+void TextEdit::setMaximumLineCount(std::size_t count) {
+    maximumLines_ = count;
+    if (trimText() && onChanged_) onChanged_();
+}
+
+void TextEdit::setMaximumTextBytes(std::size_t bytes) {
+    maximumBytes_ = bytes;
+    if (trimText() && onChanged_) onChanged_();
+}
+
+bool TextEdit::trimText() {
+    std::size_t drop = 0;
+    while (drop + 1 < lines_.size() &&
+           ((maximumLines_ && lines_.size() - drop > maximumLines_) || (maximumBytes_ && textBytes_ > maximumBytes_))) {
+        textBytes_ -= lines_[drop].size() + 1;
+        ++drop;
+    }
+    std::size_t skip = 0;
+    if (maximumBytes_ && textBytes_ > maximumBytes_) {
+        auto& last = lines_.back();
+        skip = last.size() - maximumBytes_;
+        while (skip < last.size() && (static_cast<unsigned char>(last[skip]) & 0xc0) == 0x80) ++skip;
+        last = last.substr(skip);
+        textBytes_ = last.size();
+    }
+    if (!drop && !skip) return false;
+    const auto removed = static_cast<std::ptrdiff_t>(drop);
+    lines_.erase(lines_.begin(), lines_.begin() + removed);
+    tones_.erase(tones_.begin(), tones_.begin() + removed);
+    const auto shift = [drop, skip](TextPosition p) {
+        if (p.line < drop) return TextPosition{};
+        p.line -= drop;
+        p.column -= std::min(p.column, skip);
+        return p;
+    };
+    anchor_ = shift(anchor_);
+    caret_ = shift(caret_);
+    column_.reset();
+    undo_.clear();
+    redo_.clear();
+    statesKnown_ = 0;
+    changed(0, -removed);
+    setVerticalOffset(offsetY_ - static_cast<double>(drop) * lineHeight_);
+    return true;
+}
+
 void TextEdit::record(Step step) {
+    if (trimText() || !undoEnabled_) return;
     redo_.clear();
     // characters typed one after the other on a line: one step
     if (step.typing && !undo_.empty() && undo_.back().typing && undo_.back().edits.size() == 1 && step.edits.size() == 1) {
@@ -213,23 +276,61 @@ TextPosition TextEdit::replace(const TextRange& range, std::string_view text) {
 }
 
 void TextEdit::append(std::string_view text, LineTone tone) {
-    // following the end: still at it after
+    const AppendLine line{text, tone};
+    appendLines({&line, 1});
+}
+
+void TextEdit::appendLines(std::span<const AppendLine> lines) {
+    if (lines.empty()) return;
     const bool atEnd = offsetY_ >= maximumOffsetY() - 0.5;
+    const bool empty = !appendedEmptyLine_ && lines_.size() == 1 && lines_.back().empty();
     const TextPosition end{lines_.size() - 1, lines_.back().size()};
-    const bool empty = lines_.size() == 1 && lines_.back().empty();
-    const std::string put = (empty ? "" : "\n") + normalized(text);
-    Step step{.edits = {{end, std::string(), put}}, .anchorBefore = anchor_, .caretBefore = caret_, .anchorAfter = anchor_, .caretAfter = caret_};
-    apply(step.edits.front());
-    // its lines' tone (an empty text: its first line is the one that was there)
-    for (std::size_t l = empty ? 0 : end.line + 1; l < tones_.size(); ++l)
-        tones_[l] = tone;
-    record(std::move(step));
-    if (atEnd) {
-        offsetY_ = std::max(0.0, static_cast<double>(lines_.size()) * lineHeight_ - text_.height);
-        invalidatePaint();
+    // Scan from the newest line so even one message with many breaks costs only
+    // as many rows as we keep. Views are consumed before apply changes the text.
+    std::vector<AppendLine> rows;
+    rows.reserve(maximumLines_ ? std::min(lines.size(), maximumLines_) : lines.size());
+    for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+        auto text = it->text;
+        for (;;) {
+            auto pos = text.find_last_of("\r\n");
+            rows.push_back({pos == text.npos ? text : text.substr(pos + 1), it->tone});
+            if (pos == text.npos || rows.size() == maximumLines_) break;
+            if (text[pos] == '\n' && pos && text[pos - 1] == '\r') --pos;
+            text = text.substr(0, pos);
+        }
+        if (rows.size() == maximumLines_) break;
     }
-    if (onChanged_)
-        onChanged_();
+    if (undoEnabled_) {
+        Edit edit{end, {}, {}};
+        for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+            if (!empty || it != rows.rbegin()) edit.inserted += '\n';
+            edit.inserted += it->text;
+        }
+        apply(edit);
+        for (std::size_t i = 0; i < rows.size(); ++i) tones_[tones_.size() - 1 - i] = rows[i].tone;
+        Step step{.edits = {}, .anchorBefore = anchor_, .caretBefore = caret_, .anchorAfter = anchor_, .caretAfter = caret_};
+        step.edits.push_back(std::move(edit));
+        record(std::move(step));
+    } else {
+        // A rolling log can have millions of lines. Append directly, without
+        // copying the previous line or moving the retained rows on eviction.
+        for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+            if (empty && it == rows.rbegin()) {
+                lines_.back() = it->text;
+                tones_.back() = it->tone;
+            } else {
+                lines_.emplace_back(it->text);
+                tones_.push_back(it->tone);
+                ++textBytes_;
+            }
+            textBytes_ += it->text.size();
+        }
+        changed(end.line, static_cast<std::ptrdiff_t>(rows.size() - (empty ? 1 : 0)));
+        trimText();
+    }
+    appendedEmptyLine_ = lines_.size() == 1 && lines_.back().empty();
+    if (atEnd) setVerticalOffset(maximumOffsetY());
+    if (onChanged_) onChanged_();
 }
 
 void TextEdit::typed(std::string_view text) {
@@ -250,7 +351,7 @@ void TextEdit::undo() {
         apply({it->at, it->inserted, it->removed});
     anchor_ = clamped(step.anchorBefore);
     caret_ = clamped(step.caretBefore);
-    redo_.push_back(std::move(step));
+    if (!trimText()) redo_.push_back(std::move(step));
     scrollTo(caret_);
     if (onChanged_)
         onChanged_();
@@ -265,7 +366,7 @@ void TextEdit::redo() {
         apply(e);
     anchor_ = clamped(step.anchorAfter);
     caret_ = clamped(step.caretAfter);
-    undo_.push_back(std::move(step));
+    if (!trimText()) undo_.push_back(std::move(step));
     scrollTo(caret_);
     if (onChanged_)
         onChanged_();
