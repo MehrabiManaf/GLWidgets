@@ -75,6 +75,7 @@ struct FontLibrary::Impl {
     std::vector<std::unique_ptr<Font>> fonts;       // the first is the default font
     bool systemFallback = true;
     std::unordered_map<char32_t, const Font*> fallbacks;            // each character looked for: its font, or none
+    std::map<std::pair<std::string, int>, const Font*> files;
     std::map<std::pair<std::string, int>, const Font*> systemFiles; // the system's fonts loaded: by file and face
 };
 
@@ -120,6 +121,14 @@ const Font& FontLibrary::addFontFile(const std::string& path, int face) {
         throw Error("cannot open the font " + path);
     const std::vector<char> data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     return addFont(std::as_bytes(std::span(data)), face);
+}
+
+const Font& FontLibrary::fileFont(const std::string& path, int face) const {
+    const auto key = std::pair(path, face);
+    if (auto found = impl_->files.find(key); found != impl_->files.end()) return *found->second;
+    const auto& font = const_cast<FontLibrary*>(this)->addFontFile(path, face);
+    impl_->files.emplace(key, &font);
+    return font;
 }
 
 void FontLibrary::setSystemFallback(bool enabled) {

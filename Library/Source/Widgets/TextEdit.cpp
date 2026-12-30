@@ -87,6 +87,7 @@ const TextEditStyle& TextEdit::style() const {
 // ---- the text ----
 
 void TextEdit::setText(std::string_view text) {
+    blocks_.clear();
     auto rows = splitLines(text);
     lines_.assign(std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
     appendedEmptyLine_ = false;
@@ -101,6 +102,7 @@ void TextEdit::setText(std::string_view text) {
     offsetX_ = 0;
     trimText();
     changed(0, 1);          // every line again
+    notifyCaret();
     invalidateLayout();
 }
 
@@ -126,13 +128,94 @@ TextPosition TextEdit::endOf(TextPosition at, std::string_view text) const {
     return {at.line + breaks, text.size() - text.rfind('\n') - 1};
 }
 
-TextPosition TextEdit::apply(const Edit& edit) {
+void TextEdit::notifyCaret() {
+    if (reportedCaret_ == caret_) return;
+    reportedCaret_ = caret_;
+    if (onCaretChanged_) onCaretChanged_(caret_);
+}
+
+TextBlockStyle TextEdit::blockStyleAt(TextPosition position) const {
+    const auto it = std::lower_bound(blocks_.begin(), blocks_.end(), position,
+        [](const Block& block, TextPosition p) { return block.range.to <= p; });
+    return it != blocks_.end() && it->range.from <= position ? it->style : TextBlockStyle{};
+}
+
+// Keep unchanged prefixes and suffixes in place. The undo record owns only
+// formatting in the replaced range, even for a long sequence of inline appends.
+void TextEdit::spliceStyles(TextPosition from, TextPosition end, TextPosition after, Edit& edit) {
+    edit.removedStyles.clear();
+    const auto first = std::lower_bound(blocks_.begin(), blocks_.end(), from,
+        [](const Block& b, TextPosition p) { return b.range.to <= p; });
+    if (first == blocks_.end()) {
+        blocks_.insert(blocks_.end(), edit.insertedStyles.begin(), edit.insertedStyles.end());
+        return;
+    }
+    auto shift = [end, after](TextPosition p) {
+        if (p.line == end.line) p.column = after.column + (p.column - end.column);
+        p.line = after.line + (p.line - end.line);
+        return p;
+    };
+    auto last = first;
+    std::vector<Block> replacement;
+    if (first->range.from < from) replacement.push_back({{first->range.from, from}, first->style});
+    replacement.insert(replacement.end(), edit.insertedStyles.begin(), edit.insertedStyles.end());
+    for (; last != blocks_.end() && last->range.from < end; ++last) {
+        auto a = std::max(from, last->range.from), b = std::min(end, last->range.to);
+        if (a < b) edit.removedStyles.push_back({{a, b}, last->style});
+        if (last->range.to > end) replacement.push_back({{after, shift(last->range.to)}, last->style});
+    }
+    for (auto it = last; it != blocks_.end(); ++it) {
+        if (end == after || (after.line == end.line && it->range.from.line > end.line)) break;
+        it->range = {shift(it->range.from), shift(it->range.to)};
+    }
+    auto pos = blocks_.erase(first, last);
+    blocks_.insert(pos, replacement.begin(), replacement.end());
+}
+
+void TextEdit::appendBlock(std::string_view text, const TextBlockStyle& style) {
+    if (text.empty()) return;
+    const bool follow = offsetY_ >= maximumOffsetY() - 0.5;
+    Edit edit{{lines_.size() - 1, lines_.back().size()}, {}, normalized(text)};
+    if (style != TextBlockStyle{}) edit.insertedStyles.push_back({{edit.at, endOf(edit.at, edit.inserted)}, style});
+    apply(edit);
+    Step step{.anchorBefore = anchor_, .caretBefore = caret_, .anchorAfter = anchor_, .caretAfter = caret_};
+    step.edits.push_back(std::move(edit));
+    record(std::move(step));
+    if (follow) setVerticalOffset(maximumOffsetY());
+    if (onChanged_) onChanged_();
+}
+
+void TextEdit::setBlockStyle(TextRange range, const TextBlockStyle& style) {
+    auto from = clamped(std::min(range.from, range.to)), to = clamped(std::max(range.from, range.to));
+    if (from == to) return;
+    Edit edit{.at = from, .styleEnd = to};
+    if (style != TextBlockStyle{}) edit.insertedStyles.push_back({{from, to}, style});
+    apply(edit);
+    Step step{.anchorBefore = anchor_, .caretBefore = caret_, .anchorAfter = anchor_, .caretAfter = caret_};
+    step.edits.push_back(std::move(edit));
+    record(std::move(step));
+}
+
+TextPosition TextEdit::apply(Edit& edit) {
+    if (edit.styleEnd) {
+        spliceStyles(edit.at, *edit.styleEnd, *edit.styleEnd, edit);
+        for (auto it = cache_.begin(); it != cache_.end();) {
+            if (it->first >= edit.at.line && it->first <= edit.styleEnd->line) it = cache_.erase(it);
+            else ++it;
+        }
+        if (tops_.size() > edit.at.line + 1) tops_.resize(edit.at.line + 1);
+        reflow();
+        invalidateLayout();
+        invalidatePaint();
+        return *edit.styleEnd;
+    }
     appendedEmptyLine_ = false;
     const TextPosition end = endOf(edit.at, edit.removed);
     std::vector<std::string> put = splitLines(edit.inserted);
     const std::string prefix = lines_[edit.at.line].substr(0, edit.at.column);
     const std::string suffix = lines_[end.line].substr(end.column);
     const TextPosition after{edit.at.line + put.size() - 1, (put.size() == 1 ? edit.at.column : 0) + put.back().size()};
+    if (!blocks_.empty() || !edit.insertedStyles.empty()) spliceStyles(edit.at, end, after, edit);
     // the tone of the line it starts on: its own, or the one its text comes from when all of it is what came after the edit
     const LineTone firstTone = prefix.empty() && put.size() == 1 && put.front().empty() ? lineTone(end.line) : lineTone(edit.at.line);
     put.front() = prefix + put.front();
@@ -155,11 +238,13 @@ TextPosition TextEdit::apply(const Edit& edit) {
     tones_[edit.at.line] = firstTone;
     textBytes_ -= edit.removed.size();
     textBytes_ += edit.inserted.size();
+    if (removedLines > 1 && added == 0) cache_.clear();
     changed(edit.at.line, added);
     return after;
 }
 
 void TextEdit::changed(std::size_t line, std::ptrdiff_t linesAdded) {
+    if (tops_.size() > line + 1) tops_.resize(line + 1);
     // laid out again: that line, every one after it when lines came or went (they moved)
     if (linesAdded != 0) {
         cache_.clear();
@@ -179,6 +264,7 @@ void TextEdit::changed(std::size_t line, std::ptrdiff_t linesAdded) {
     statesKnown_ = std::min(statesKnown_, line + 1);
     if (highlighter_ && states_.size() != lines_.size())
         states_.resize(lines_.size(), 0);
+    reflow();
     invalidateLayout();
 }
 
@@ -216,6 +302,11 @@ bool TextEdit::trimText() {
         textBytes_ = last.size();
     }
     if (!drop && !skip) return false;
+    const auto lostHeight = lineTop(drop);
+    if (!blocks_.empty()) {
+        Edit trim{};
+        spliceStyles({}, {drop, skip}, {}, trim);
+    }
     const auto removed = static_cast<std::ptrdiff_t>(drop);
     lines_.erase(lines_.begin(), lines_.begin() + removed);
     tones_.erase(tones_.begin(), tones_.begin() + removed);
@@ -232,7 +323,8 @@ bool TextEdit::trimText() {
     redo_.clear();
     statesKnown_ = 0;
     changed(0, -removed);
-    setVerticalOffset(offsetY_ - static_cast<double>(drop) * lineHeight_);
+    setVerticalOffset(offsetY_ - lostHeight);
+    notifyCaret();
     return true;
 }
 
@@ -259,13 +351,23 @@ void TextEdit::edit(const TextRange& range, std::string_view text, bool typing) 
     if (from == to && inserted.empty())
         return;
     Step step{.edits = {{from, this->text({from, to}), std::move(inserted)}}, .anchorBefore = anchor_, .caretBefore = caret_, .typing = typing};
+    auto& change = step.edits.front();
+    if (!blocks_.empty() && !change.inserted.empty()) {
+        const auto format = blockStyleAt(from);
+        if (format != TextBlockStyle{}) {
+            change.insertedStyles.push_back({{from, endOf(from, change.inserted)}, format});
+            step.typing = false;
+        }
+    }
     const TextPosition end = apply(step.edits.front());
     caret_ = anchor_ = end;
     column_.reset();
     step.anchorAfter = step.caretAfter = end;
+    if (typing && !step.edits.front().removedStyles.empty()) step.typing = false;
     record(std::move(step));
     scrollTo(caret_);
     restartBlink();
+    notifyCaret();
     if (onChanged_)
         onChanged_();
 }
@@ -347,13 +449,17 @@ void TextEdit::undo() {
         return;
     Step step = std::move(undo_.back());
     undo_.pop_back();
-    for (auto it = step.edits.rbegin(); it != step.edits.rend(); ++it)
-        apply({it->at, it->inserted, it->removed});
+    const bool formatting = step.edits.front().styleEnd.has_value();
+    for (auto it = step.edits.rbegin(); it != step.edits.rend(); ++it) {
+        Edit inverse{it->at, it->inserted, it->removed, it->removedStyles, {}, it->styleEnd};
+        apply(inverse);
+    }
     anchor_ = clamped(step.anchorBefore);
     caret_ = clamped(step.caretBefore);
     if (!trimText()) redo_.push_back(std::move(step));
+    notifyCaret();
     scrollTo(caret_);
-    if (onChanged_)
+    if (!formatting && onChanged_)
         onChanged_();
 }
 
@@ -362,13 +468,15 @@ void TextEdit::redo() {
         return;
     Step step = std::move(redo_.back());
     redo_.pop_back();
-    for (const Edit& e : step.edits)
+    const bool formatting = step.edits.front().styleEnd.has_value();
+    for (Edit& e : step.edits)
         apply(e);
     anchor_ = clamped(step.anchorAfter);
     caret_ = clamped(step.caretAfter);
     if (!trimText()) undo_.push_back(std::move(step));
+    notifyCaret();
     scrollTo(caret_);
-    if (onChanged_)
+    if (!formatting && onChanged_)
         onChanged_();
 }
 
@@ -387,6 +495,7 @@ TextPosition TextEdit::clamped(TextPosition p) const {
 void TextEdit::select(TextPosition anchor, TextPosition caret) {
     anchor_ = clamped(anchor);
     caret_ = clamped(caret);
+    notifyCaret();
     column_.reset();
     scrollTo(caret_);
     restartBlink();
@@ -396,6 +505,7 @@ void TextEdit::select(TextPosition anchor, TextPosition caret) {
 void TextEdit::selectAll() {
     anchor_ = {};
     caret_ = {lines_.size() - 1, lines_.back().size()};
+    notifyCaret();
     invalidatePaint();
 }
 
@@ -421,6 +531,7 @@ void TextEdit::moveTo(TextPosition p, bool extend, bool keepColumn) {
     caret_ = clamped(p);
     if (!extend)
         anchor_ = caret_;
+    notifyCaret();
     if (!keepColumn)
         column_.reset();
     scrollTo(caret_);
@@ -471,6 +582,29 @@ TextPosition TextEdit::previousPosition(TextPosition p, bool byWord) {
 }
 
 TextPosition TextEdit::vertical(TextPosition p, std::ptrdiff_t lines) {
+    if (wrap_) {
+        const auto at = laid(p.line).layout->caret(p.column);
+        if (!column_) column_ = at.top.x;
+        auto line = p.line;
+        auto row = static_cast<std::ptrdiff_t>(at.line) + lines;
+        while (row < 0) {
+            if (!line) return {};
+            row += static_cast<std::ptrdiff_t>(laid(--line).layout->lines().size());
+        }
+        for (;;) {
+            const auto& layout = *laid(line).layout;
+            const auto rows = layout.lines();
+            if (static_cast<std::size_t>(row) < rows.size()) {
+                const auto& visual = rows[static_cast<std::size_t>(row)];
+                auto col = layout.hitTest({*column_, visual.top + visual.height / 2});
+                if (col == visual.end && col < lines_[line].size() && col > visual.begin)
+                    col = layout.previousOffset(col);
+                return {line, col};
+            }
+            if (++line >= lines_.size()) return {lines_.size() - 1, lines_.back().size()};
+            row -= static_cast<std::ptrdiff_t>(rows.size());
+        }
+    }
     if (!column_)
         column_ = laid(p.line).layout->caret(p.column).top.x;
     const std::ptrdiff_t target = std::clamp<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(p.line) + lines, 0, static_cast<std::ptrdiff_t>(lines_.size()) - 1);
@@ -525,10 +659,11 @@ void TextEdit::indent(bool out) {
     }
     if (step.edits.empty())
         return;
-    for (const Edit& e : step.edits)
+    for (Edit& e : step.edits)
         apply(e);
     anchor_ = {sel.from.line, 0};
     caret_ = {last, lines_[last].size()};
+    notifyCaret();
     step.anchorAfter = anchor_;
     step.caretAfter = caret_;
     record(std::move(step));
@@ -615,13 +750,65 @@ void TextEdit::highlightTo(std::size_t line) {
     }
 }
 
+void TextEdit::setWrap(bool wrap) {
+    if (wrap == wrap_) return;
+    wrap_ = wrap;
+    offsetX_ = 0;
+    onStyleChanged();
+}
+
+std::unique_ptr<text::TextLayout> TextEdit::makeLayout(std::size_t line) const {
+    text::TextOptions options;
+    options.direction = text::TextDirection::LeftToRight;
+    if (wrap_ && wrapWidth_ > 0) options.maxWidth = wrapWidth_;
+    std::vector<text::FontSpan> spans;
+    auto it = std::lower_bound(blocks_.begin(), blocks_.end(), TextPosition{line, 0},
+        [](const Block& b, TextPosition p) { return b.range.to <= p; });
+    for (; it != blocks_.end() && it->range.from.line <= line; ++it) {
+        const auto& range = it->range;
+        const auto begin = range.from.line == line ? range.from.column : 0;
+        const auto end = range.to.line == line ? range.to.column : lines_[line].size();
+        if (begin < end) spans.push_back({begin, end, it->style.font, it->style.size});
+    }
+    return std::make_unique<text::TextLayout>(lines_[line], text::TextStyle{fonts(), style().fontSize}, options, spans);
+}
+
+// Plain logs keep the constant-height path. Variable height documents keep
+// cumulative heights, never a glyph cache for the entire document.
+double TextEdit::lineTop(std::size_t line) const {
+    return line < tops_.size() ? tops_[line] : static_cast<double>(line) * lineHeight_;
+}
+
+std::size_t TextEdit::lineAt(double y) const {
+    if (y <= 0) return 0;
+    if (tops_.empty()) return std::min(lines_.size() - 1, static_cast<std::size_t>(y / lineHeight_));
+    return std::min(lines_.size() - 1, static_cast<std::size_t>(std::upper_bound(tops_.begin(), tops_.end(), y) - tops_.begin() - 1));
+}
+
+void TextEdit::reflow() {
+    if ((!wrap_ && blocks_.empty()) || !context()) {
+        tops_.clear();
+        return;
+    }
+    if (tops_.empty()) tops_.push_back(0);
+    while (tops_.size() <= lines_.size()) {
+        const auto line = tops_.size() - 1;
+        const auto layout = makeLayout(line);
+        tops_.push_back(tops_.back() + std::max(lineHeight_, std::ceil(layout->size().height)));
+        if (!wrap_) widest_ = std::max(widest_, layout->size().width);
+    }
+}
+
+float TextEdit::caretHeight() {
+    if (tops_.empty()) return lineHeight_;
+    return laid(caret_.line).layout->caret(caret_.column).height;
+}
+
 const TextEdit::Laid& TextEdit::laid(std::size_t line) {
     if (const auto it = cache_.find(line); it != cache_.end())
         return it->second;
     Laid laid;
-    text::TextOptions options;
-    options.direction = text::TextDirection::LeftToRight;
-    laid.layout = std::make_unique<text::TextLayout>(lines_[line], text::TextStyle{fonts(), style().fontSize}, options);
+    laid.layout = makeLayout(line);
     widest_ = std::max(widest_, laid.layout->size().width);
     if (const LineTone tone = lineTone(line); tone != LineTone::Normal) {
         // a line of a log: all of it in its tone's color
@@ -649,6 +836,41 @@ const TextEdit::Laid& TextEdit::laid(std::size_t line) {
             case TokenKind::Function: color = s.function; break;
             }
             laid.colors.push_back({t.begin, t.end, color});
+        }
+    }
+    auto block = std::lower_bound(blocks_.begin(), blocks_.end(), TextPosition{line, 0},
+        [](const Block& b, TextPosition p) { return b.range.to <= p; });
+    for (; block != blocks_.end() && block->range.from.line <= line; ++block) {
+        const auto& [range, format] = *block;
+        const auto begin = static_cast<std::uint32_t>(range.from.line == line ? range.from.column : 0);
+        const auto end = static_cast<std::uint32_t>(range.to.line == line ? range.to.column : lines_[line].size());
+        if (begin >= end) continue;
+        if (format.foreground) {
+            // Preserve token or line colors outside this explicit override.
+            auto& colors = laid.colors;
+            if (colors.empty() || colors.back().end <= begin) colors.push_back({begin, end, *format.foreground});
+            else {
+                std::vector<text::ColorSpan> merged;
+                for (const auto& c : colors)
+                    if (c.begin < begin) merged.push_back({c.begin, std::min(c.end, begin), c.color});
+                merged.push_back({begin, end, *format.foreground});
+                for (const auto& c : colors)
+                    if (c.end > end) merged.push_back({std::max(c.begin, end), c.end, c.color});
+                colors = std::move(merged);
+            }
+        }
+        if (!format.background && !format.underline && !format.strikeout) continue;
+        for (auto rect : laid.layout->selectionRects(begin, end)) {
+            if (format.background) laid.backgrounds.push_back({rect, *format.background});
+            if (!format.underline && !format.strikeout) continue;
+            const auto rows = laid.layout->lines();
+            const auto row = std::lower_bound(rows.begin(), rows.end(), rect.y, [](auto& r, float y) { return r.top < y; });
+            if (row == rows.end()) continue;
+            const auto em = format.size > 0 ? format.size : style().fontSize;
+            const auto color = format.foreground.value_or(style().text);
+            rect.height = std::max(1.f, em / 16);
+            if (format.underline) { rect.y = row->baseline + rect.height; laid.marks.push_back({rect, color}); }
+            if (format.strikeout) { rect.y = row->baseline - em * .3f; laid.marks.push_back({rect, color}); }
         }
     }
     return cache_.emplace(line, std::move(laid)).first->second;
@@ -679,10 +901,11 @@ float TextEdit::gutterWidth() const {
 }
 
 double TextEdit::maximumOffsetY() const {
-    return std::max(0.0, static_cast<double>(lines_.size()) * lineHeight_ - text_.height);
+    return std::max(0.0, lineTop(lines_.size()) - text_.height);
 }
 
 float TextEdit::maximumOffsetX() const {
+    if (wrap_) return 0;
     return std::max(0.0f, widest_ + textPad + 4 * digitWidth_ - text_.width);
 }
 
@@ -702,7 +925,7 @@ void TextEdit::scrollSmoothly(double vertical, float horizontal, bool aimed) {
     // to the nearest line's top (or the end): the line at the top shows whole
     const double limit = maximumOffsetY();
     vertical = std::clamp(vertical, 0.0, limit);
-    if (vertical < limit - 0.5 && lineHeight_ > 0)
+    if (tops_.empty() && vertical < limit - 0.5 && lineHeight_ > 0)
         vertical = std::min(limit, std::round(vertical / lineHeight_) * lineHeight_);
     horizontal = std::clamp(horizontal, 0.0f, maximumOffsetX());
     if (vertical != smoothY_.target(offsetY_))
@@ -731,25 +954,33 @@ void TextEdit::showX(float offset) {
 std::pair<std::size_t, std::size_t> TextEdit::shownLines() const {
     if (lineHeight_ <= 0 || text_.height <= 0)
         return {0, 0};
+    if (!tops_.empty()) {
+        const auto bottom = std::lower_bound(tops_.begin(), tops_.end(), offsetY_ + text_.height);
+        return {lineAt(offsetY_), std::min(lines_.size(), static_cast<std::size_t>(bottom - tops_.begin()))};
+    }
     const std::size_t first = std::min(static_cast<std::size_t>(offsetY_ / lineHeight_), lines_.size());
     const std::size_t last = std::min(static_cast<std::size_t>(std::ceil((offsetY_ + text_.height) / lineHeight_)), lines_.size());
     return {first, last};
 }
 
 std::size_t TextEdit::pageLines() const {
-    return std::max<std::size_t>(1, static_cast<std::size_t>(text_.height / lineHeight_) - 1);
+    return static_cast<std::size_t>(std::max(1.f, text_.height / lineHeight_ - 1));
 }
 
 void TextEdit::scrollTo(TextPosition position) {
     if (text_.height <= 0)
         return;
-    const double top = static_cast<double>(position.line) * lineHeight_;
+    position = clamped(position);
+    const auto caret = laid(position.line).layout->caret(position.column);
+    const double top = lineTop(position.line) + caret.top.y;
+    const float height = tops_.empty() ? lineHeight_ : caret.height;
     if (top < offsetY_)
         setVerticalOffset(top);
-    else if (top + lineHeight_ > offsetY_ + text_.height)
-        setVerticalOffset(top + lineHeight_ - text_.height);
+    else if (top + height > offsetY_ + text_.height)
+        setVerticalOffset(top + height - text_.height);
+    if (wrap_) return;
     // across, with a few characters' room past the caret
-    const float x = laid(position.line).layout->caret(position.column).top.x;
+    const float x = caret.top.x;
     widest_ = std::max(widest_, x);
     const float room = 4 * digitWidth_;
     if (x < offsetX_ + room)
@@ -760,15 +991,15 @@ void TextEdit::scrollTo(TextPosition position) {
 
 Point TextEdit::pointOf(TextPosition position) {
     position = clamped(position);
-    const float x = laid(position.line).layout->caret(position.column).top.x;
-    return {text_.x + textPad - offsetX_ + x, text_.y + static_cast<float>(static_cast<double>(position.line) * lineHeight_ - offsetY_)};
+    const auto pos = laid(position.line).layout->caret(position.column).top;
+    return {text_.x + textPad - offsetX_ + pos.x, text_.y + static_cast<float>(lineTop(position.line) - offsetY_) + pos.y};
 }
 
 TextPosition TextEdit::positionAt(Point point) {
     const double y = point.y - text_.y + offsetY_;
-    const std::size_t line = y <= 0 ? 0 : std::min(static_cast<std::size_t>(y / lineHeight_), lines_.size() - 1);
+    const std::size_t line = lineAt(y);
     const float x = point.x - (text_.x + textPad) + offsetX_;
-    return {line, laid(line).layout->hitTest({x, lineHeight_ / 2})};
+    return {line, laid(line).layout->hitTest({x, static_cast<float>(y - lineTop(line))})};
 }
 
 // ---- layout ----
@@ -789,9 +1020,25 @@ void TextEdit::arrangeContent(const Rect& content) {
     const float gutter = gutterWidth();
     const float barWidth = context() ? context()->theme.scrollBar.width : 8.0f;
     text_ = {inner.x + gutter, inner.y, std::max(0.0f, inner.width - gutter), inner.height};
-    showBar_ = static_cast<double>(lines_.size()) * lineHeight_ > inner.height + 0.5;
+    const auto fit = [&] {
+        const float width = wrap_ ? std::max(1.f, text_.width - 2 * textPad) : 0;
+        if (width == wrapWidth_) return;
+        wrapWidth_ = width;
+        tops_.clear();
+        cache_.clear();
+        widest_ = 0;
+        reflow();
+    };
+    // On an unchanged viewport, keep the last width instead of laying out
+    // the whole document twice on each keystroke.
+    const auto narrow = std::max(0.0f, text_.width - barWidth);
+    const bool sameBar = wrap_ && showBar_ && wrapWidth_ == std::max(1.f, narrow - 2 * textPad) &&
+                         lineTop(lines_.size()) > inner.height + .5;
+    if (!sameBar) fit();
+    showBar_ = lineTop(lines_.size()) > inner.height + 0.5;
     if (showBar_)
-        text_.width = std::max(0.0f, text_.width - barWidth);
+        text_.width = narrow;
+    fit();
     // a bar across under the lines when one laid out so far is longer than shows
     showAcross_ = maximumOffsetX() > 0;
     if (showAcross_)
@@ -836,21 +1083,27 @@ void TextEdit::paint(PaintContext& context) {
 
     p.pushClip(text_);
     for (std::size_t line = first; line < last; ++line) {
-        const float y = text_.y + static_cast<float>(static_cast<double>(line) * lineHeight_ - offsetY_);
+        const float y = text_.y + static_cast<float>(lineTop(line) - offsetY_);
         const Laid& l = laid(line);
         const Point origin{text_.x + textPad - offsetX_, y};
         if (currentLine_ && line == caret_.line && !hasSelection() && !readOnly_)
-            p.fillRect({text_.x, y, text_.width, lineHeight_}, s.currentLine);
+            p.fillRect({text_.x, y, text_.width, static_cast<float>(lineTop(line + 1) - lineTop(line))}, s.currentLine);
+        for (const auto& [r, color] : l.backgrounds)
+            p.fillRect({origin.x + r.x, y + r.y, r.width, r.height}, color);
         // the selection: its part of the line, and the line's end when it goes on past it
         if (!sel.empty() && line >= sel.from.line && line <= sel.to.line) {
             const std::size_t from = line == sel.from.line ? sel.from.column : 0;
             const std::size_t to = line == sel.to.line ? sel.to.column : lines_[line].size();
             for (const Rect& r : l.layout->selectionRects(from, to))
-                p.fillRect({origin.x + r.x, y, r.width, lineHeight_}, s.selection);
-            if (line < sel.to.line)
-                p.fillRect({origin.x + l.layout->size().width, y, digitWidth_ / 2, lineHeight_}, s.selection);
+                p.fillRect({origin.x + r.x, y + r.y, r.width, tops_.empty() ? lineHeight_ : r.height}, s.selection);
+            if (line < sel.to.line) {
+                const auto end = l.layout->caret(lines_[line].size());
+                p.fillRect({origin.x + end.top.x, y + end.top.y, digitWidth_ / 2, end.height}, s.selection);
+            }
         }
         context.drawText(*l.layout, origin, s.text, l.colors);
+        for (const auto& [r, color] : l.marks)
+            p.fillRect({origin.x + r.x, y + r.y, r.width, r.height}, color);
     }
     // the caret: gliding to where it went (the theme's fast motion), in the text's coordinates (scrolling moves it with
     // the text)
@@ -870,7 +1123,7 @@ void TextEdit::paint(PaintContext& context) {
         const bool gliding = caretGlide_.running();
         const Point shown = scrolled + caretFrom_ + (caretTo_ - caretFrom_) * caretGlide_.value();
         if ((caretShown_ || gliding) && caret_.line + 1 >= first && caret_.line <= last)
-            p.fillRect({shown.x - 0.75f, shown.y, 1.5f, lineHeight_}, s.caret);
+            p.fillRect({shown.x - 0.75f, shown.y, 1.5f, caretHeight()}, s.caret);
     } else {
         caretPlaced_ = false;       // focused again: where it is, at once
     }
@@ -880,7 +1133,7 @@ void TextEdit::paint(PaintContext& context) {
     if (lineNumbers_) {
         p.pushClip({area_.x, area_.y, text_.x - area_.x, area_.height});
         for (std::size_t line = first; line < last; ++line) {
-            const float y = text_.y + static_cast<float>(static_cast<double>(line) * lineHeight_ - offsetY_);
+            const float y = text_.y + static_cast<float>(lineTop(line) - offsetY_);
             const text::TextLayout number(std::to_string(line + 1), text::TextStyle{numberFonts, s.fontSize});
             const float x = text_.x - gutterPad - number.size().width;
             context.drawText(number, {x, y}, line == caret_.line ? s.currentLineNumber : s.lineNumber);
@@ -900,7 +1153,7 @@ void TextEdit::placeBars() {
     const ScrollBarStyle& s = ui->theme.scrollBar;
     if (showBar_)
         bar_.place({area_.right() - s.width, area_.y, s.width, showAcross_ ? area_.height - s.width : area_.height},
-                   static_cast<double>(lines_.size()) * lineHeight_, text_.height, offsetY_, smoothY_.target(offsetY_), false, s.minimumThumb);
+                   lineTop(lines_.size()), text_.height, offsetY_, smoothY_.target(offsetY_), false, s.minimumThumb);
     else
         bar_.hide();
     if (showAcross_)
@@ -942,7 +1195,7 @@ void TextEdit::updateInputArea() {
     if (!r || !r->host() || !hasFocus() || readOnly_)
         return;
     const Point at = mapToRoot(pointOf(caret_));
-    r->host()->setTextInputArea({at.x, at.y, 1, lineHeight_});
+    r->host()->setTextInputArea({at.x, at.y, 1, caretHeight()});
 }
 
 // ---- events ----
@@ -1188,7 +1441,9 @@ void TextEdit::onRootChanged() {
 void TextEdit::onStyleChanged() {
     measureLine();
     cache_.clear();
+    tops_.clear();
     widest_ = 0;
+    reflow();
     invalidateLayout();
 }
 

@@ -40,6 +40,7 @@ struct Item {
     SBLevel level = 0;
     hb_script_t script = HB_SCRIPT_COMMON;
     const Font* font = nullptr;
+    float size = 0;
     std::vector<ShapedGlyph> glyphs;    // in visual order within the item (right to left for an odd level)
 };
 
@@ -69,6 +70,7 @@ struct Releaser {
 struct TextLayout::Data {
     std::string text;
     TextStyle style;
+    std::span<const FontSpan> spans; // borrowed only while shaping
     TextOptions options;
     Size size;
     std::vector<PositionedGlyph> glyphs;
@@ -208,12 +210,21 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
     // ---- items ----
     std::vector<Item> items;
     const Font* current = nullptr;
+    std::size_t span = 0;
+    const FontSpan* active = nullptr;
     for (std::size_t i = begin; i < end;) {
         const auto [c, length] = decodeUtf8(view, i);
         const SBLevel level = levels[i - begin];
-        const Font* font = fontFor(c, current);
-        if (items.empty() || items.back().level != level || items.back().script != scripts[i] || items.back().font != font)
-            items.push_back(Item{i, i + length, level, scripts[i], font, {}});
+        const auto* previous = active;
+        if (!spans.empty() && graphemeBoundary[i]) {
+            while (span < spans.size() && spans[span].end <= i) ++span;
+            active = span < spans.size() && spans[span].begin <= i ? &spans[span] : nullptr;
+        }
+        const Font* font = active && active->font && active->font->hasCharacter(c)
+                               ? active->font : fontFor(c, active == previous ? current : nullptr);
+        const float em = active && active->size > 0 ? active->size : style.size;
+        if (items.empty() || previous != active || items.back().level != level || items.back().script != scripts[i] || items.back().font != font)
+            items.push_back(Item{i, i + length, level, scripts[i], font, em, {}});
         else
             items.back().end = i + length;
         current = font;
@@ -236,7 +247,7 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
         unsigned count = 0;
         const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &count);
         const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer, &count);
-        const float scale = style.size / item.font->impl().unitsPerEm;
+        const float scale = item.size / item.font->impl().unitsPerEm;
         item.glyphs.reserve(count);
         for (unsigned k = 0; k < count; ++k) {
             const ShapedGlyph g{infos[k].codepoint, infos[k].cluster, positions[k].x_advance * scale,
@@ -294,7 +305,7 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
         FontMetrics metrics = primary;
         for (const Item& item : items) {
             if (item.end > lineBegin && item.begin < lineEnd) {
-                const FontMetrics m = item.font->metrics(style.size);
+                const FontMetrics m = item.font->metrics(item.size);
                 metrics.ascent = std::max(metrics.ascent, m.ascent);
                 metrics.descent = std::max(metrics.descent, m.descent);
                 metrics.lineGap = std::max(metrics.lineGap, m.lineGap);
@@ -327,7 +338,7 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
                 const auto emit = [&](const Item& item, const ShapedGlyph& g) {
                     if (g.cluster < runBegin || g.cluster >= runEnd)
                         return;
-                    glyphs.push_back(PositionedGlyph{item.font, g.glyph, {x + g.xOffset, line.baseline - g.yOffset}, g.cluster});
+                    glyphs.push_back(PositionedGlyph{item.font, g.glyph, {x + g.xOffset, line.baseline - g.yOffset}, g.cluster, item.size});
                     if (boxes.size() > firstBox && boxes.back().begin == g.cluster)
                         boxes.back().x1 = x + g.advance;
                     else
@@ -427,7 +438,12 @@ std::size_t TextLayout::Data::lineOf(std::size_t offset) const {
 
 TextLayout::TextLayout() : TextLayout(std::string(), TextStyle{}, {}) {}
 
-TextLayout::TextLayout(std::string text, const TextStyle& style, const TextOptions& options) : data_(std::make_unique<Data>()) {
+TextLayout::TextLayout(std::string text, const TextStyle& style, const TextOptions& options)
+    : TextLayout(std::move(text), style, options, {}) {}
+
+TextLayout::TextLayout(std::string text, const TextStyle& style, const TextOptions& options, std::span<const FontSpan> spans)
+    : data_(std::make_unique<Data>()) {
+    data_->spans = spans;
     data_->text = std::move(text);
     data_->style = style;
     data_->options = options;
@@ -435,6 +451,7 @@ TextLayout::TextLayout(std::string text, const TextStyle& style, const TextOptio
         data_->layout();
     else
         data_->graphemeBoundary.assign(data_->text.size() + 1, true);
+    data_->spans = {};
 }
 
 TextLayout::~TextLayout() = default;

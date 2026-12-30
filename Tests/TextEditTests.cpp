@@ -53,6 +53,43 @@ constexpr auto shift = platform::KeyModifiers::Shift;
 
 } // namespace
 
+TEST(inlineBlocksReflowAndKeepFormattingAcrossEdits) {
+    Edited e;
+    const TextBlockStyle emphasis{.foreground = Color{1, 0, 0}, .background = Color{0, 1, 0, .5f},
+                                  .size = 36, .underline = true};
+    auto& edit = *e.edit;
+    edit.setWrap(true);
+    edit.appendBlock("A ");
+    edit.appendBlock("BIG sample with many words to wrap", emphasis);
+    edit.appendBlock(" tail");
+    const auto before = edit.text();
+    const TextPosition last{0, before.size()};
+    e.root.setSize({180, 220});
+    e.root.layout();
+    CHECK(edit.lineCount() == 1);
+    CHECK(edit.pointOf(last).y > edit.pointOf({0, 0}).y + edit.lineHeight());
+    CHECK(edit.positionAt(edit.pointOf({0, 3})) == (TextPosition{0, 3}));
+    CHECK(edit.blockStyleAt({0, 2}) == emphasis && edit.blockStyleAt({0, 1}) == TextBlockStyle{});
+    CHECK(edit.blockStyleAt({0, before.size() - 1}) == TextBlockStyle{});
+    edit.select({0, 3}, {0, 3});
+    e.key(platform::Key::Down);
+    CHECK(edit.caret().line == 0 && edit.caret().column > 3 && edit.caret().column < before.size());
+    edit.replace({{0, 1}, {0, 4}}, "x\ny");
+    CHECK(edit.blockStyleAt({1, 1}) == emphasis);
+    edit.undo();
+    CHECK(edit.text() == before && edit.blockStyleAt({0, 2}) == emphasis);
+    edit.redo();
+    CHECK(edit.blockStyleAt({1, 1}) == emphasis);
+    edit.setBlockStyle({{1, 1}, {1, 3}}, {});
+    CHECK(edit.blockStyleAt({1, 1}) == TextBlockStyle{} && edit.blockStyleAt({1, 3}) == emphasis);
+    edit.undo();
+    CHECK(edit.blockStyleAt({1, 1}) == emphasis);
+    edit.setMaximumLineCount(1);
+    CHECK(edit.lineCount() == 1 && edit.blockStyleAt({0, 1}) == emphasis);
+    edit.setText("reset");
+    CHECK(edit.blockStyleAt({0, 1}) == TextBlockStyle{});
+}
+
 TEST(textIsTypedAndUndoneByWhatWasTypedTogether) {
     Edited e("ab\ncd");
     CHECK(e.edit->lineCount() == 2 && e.edit->line(1) == "cd");

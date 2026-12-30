@@ -50,6 +50,9 @@ struct SearchOptions {
     // folder where its best item comes, the best item chosen. Enter or a click on a folder opens or closes it.
     bool tree = false;
     bool expanded = false;
+    // Browse folders until typing, then preserve the exact ranking and show
+    // the item's detail beside its title. Clearing the field restores the tree.
+    bool rankedResults = false;
 };
 
 // Opens it under `anchor` (the widget's coordinates). False where the widget's window has no popups.

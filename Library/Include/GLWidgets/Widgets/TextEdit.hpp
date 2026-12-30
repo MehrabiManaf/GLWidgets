@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 // A text of many lines, edited or only read: code (with line numbers, a highlighter, a monospace font), a log appended to,
-// a field of several lines. Its lines are kept apart, and only those that show are laid out and painted (laid out once,
-// kept while they do not change): a text of a million lines costs what shows. Lines are not wrapped; it scrolls both
-// ways.
+// a field of several lines. Plain unwrapped logs lay out only visible lines. Optional wrapping and inline styles
+// keep cumulative logical line heights, with glyphs cached near the viewport. A soft wrap never inserts a newline.
 //
 // Each line is laid out left to right whatever is in it (code reads so), the Persian or Arabic in its strings and comments
 // shaped and ordered as it is written. Positions are lines and bytes in them (UTF-8); the caret moves by graphemes.
@@ -65,6 +64,14 @@ enum class LineTone : std::uint8_t {
     Error,
 };
 
+struct TextBlockStyle {
+    std::optional<Color> foreground, background;
+    const text::Font* font = nullptr; // owned by the application's font library
+    float size = 0;                   // zero inherits the editor's size
+    bool underline = false, strikeout = false;
+    friend bool operator==(const TextBlockStyle&, const TextBlockStyle&) = default;
+};
+
 class GLW_EXPORT TextEdit : public Widget {
 public:
     TextEdit();
@@ -84,6 +91,16 @@ public:
     // as it changes); it stays scrolled to its end when it was there. An edit keeps the tones of the lines it does not
     // add (those it adds, an undo or a redo too, are Normal).
     void append(std::string_view text, LineTone tone = LineTone::Normal);
+    // Continue the last logical line. Only explicit newlines add logical lines.
+    void appendBlock(std::string_view text, const TextBlockStyle& style = {});
+    void setBlockStyle(TextRange range, const TextBlockStyle& style);
+    TextBlockStyle blockStyleAt(TextPosition position) const;
+    void setWrap(bool wrap);
+    bool wrap() const { return wrap_; }
+    void setOnCaretChanged(std::function<void(TextPosition)> handler) {
+        reportedCaret_ = caret_;
+        onCaretChanged_ = std::move(handler);
+    }
     struct AppendLine {
         std::string_view text;
         LineTone tone = LineTone::Normal;
@@ -189,12 +206,17 @@ private:
     struct Laid {
         std::unique_ptr<text::TextLayout> layout;
         std::vector<text::ColorSpan> colors;
+        struct Decoration { Rect rect; Color color; };
+        std::vector<Decoration> backgrounds, marks;
     };
+    struct Block { TextRange range; TextBlockStyle style; };
     // An edit, as undo does it again: `inserted` put at `at` where `removed` was.
     struct Edit {
         TextPosition at;
         std::string removed;
         std::string inserted;
+        std::vector<Block> insertedStyles, removedStyles;
+        std::optional<TextPosition> styleEnd; // formatting only, leaves the text and line tones untouched
     };
     struct Step {                           // what one undo takes back
         std::vector<Edit> edits;
@@ -204,7 +226,9 @@ private:
 
     // The text changed: the lines from `line` on are laid out and highlighted again, `count` lines more (less) than
     // before.
-    TextPosition apply(const Edit& edit);
+    TextPosition apply(Edit& edit);
+    void spliceStyles(TextPosition from, TextPosition end, TextPosition after, Edit& edit);
+    void notifyCaret();
     TextPosition endOf(TextPosition at, std::string_view text) const;
     void changed(std::size_t line, std::ptrdiff_t linesAdded);
     bool trimText();
@@ -217,6 +241,11 @@ private:
     void trimCache();
     std::vector<const text::Font*> fonts() const;
     void measureLine();
+    std::unique_ptr<text::TextLayout> makeLayout(std::size_t line) const;
+    void reflow();
+    double lineTop(std::size_t line) const;
+    std::size_t lineAt(double y) const;
+    float caretHeight();
 
     // moving
     TextPosition clamped(TextPosition p) const;
@@ -241,6 +270,12 @@ private:
     std::deque<std::string> lines_{std::string()};
     std::deque<LineTone> tones_{LineTone::Normal};     // each line's (append)
     TextPosition caret_, anchor_;
+    TextPosition reportedCaret_;
+    std::function<void(TextPosition)> onCaretChanged_;
+    std::vector<Block> blocks_;
+    bool wrap_ = false;
+    float wrapWidth_ = 0;
+    std::vector<double> tops_; // prefix heights only for wrapped or styled documents
     std::optional<float> column_;           // where Up and Down keep the caret (dips from the text's start)
     std::vector<Step> undo_, redo_;
     bool undoEnabled_ = true;

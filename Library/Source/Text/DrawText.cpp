@@ -19,21 +19,22 @@ void drawText(paint::Painter& painter, GlyphAtlas& atlas, const TextLayout& layo
               std::span<const ColorSpan> spans) {
     const paint::Transform& transform = painter.transform();
     const float pixelsPerDip = painter.pixelsPerDip();
-    const float pixelSize = layout.style().size * transform.scale * pixelsPerDip;
-    if (pixelSize < 1 || color.a <= 0)
+    const float pixelScale = transform.scale * pixelsPerDip;
+    if (color.a <= 0 && spans.empty())
         return;
     const PixelSize atlasSize = atlas.size();
     // zoomed (a canvas's text): distance fields, made once and sharp at any scale, instead of a bitmap for each size
-    const bool fields = atlas.hasFields() && std::abs(transform.scale - 1.0f) > 1e-3f && pixelSize >= 5;
+    const bool fields = atlas.hasFields() && std::abs(transform.scale - 1.0f) > 1e-3f;
     const PixelSize fieldSize = fields ? atlas.fieldAtlasSize() : PixelSize{1, 1};
-    const float fieldScale = pixelSize / GlyphAtlas::fieldEm;       // the field's pixels to the target's
     const Point fieldRange{GlyphAtlas::fieldRange / static_cast<float>(fieldSize.width),
                            GlyphAtlas::fieldRange / static_cast<float>(fieldSize.height)};
     // the clip on the target, in pixels: a long line's glyphs out of it are not even looked up
     const Rect clip = painter.clip();
     const float clipLeft = clip.x * pixelsPerDip, clipRight = clip.right() * pixelsPerDip;
-    const float reach = pixelSize * 2;                  // what a glyph may cover past its pen
     for (const PositionedGlyph& g : layout.glyphs()) {
+        const float pixelSize = g.size * pixelScale;
+        if (pixelSize < 1) continue;
+        const float reach = pixelSize * 2;
         Color shown = color;
         if (!spans.empty()) {
             // the last span starting at or before its character
@@ -43,9 +44,11 @@ void drawText(paint::Painter& painter, GlyphAtlas& atlas, const TextLayout& layo
         }
         // the pen on the target's pixels: to a quarter of a pixel across, on a whole pixel down (the baseline stays sharp)
         const Point pen = transform.map(origin + g.position) * pixelsPerDip;
-        if (pen.x + reach < clipLeft || pen.x - reach > clipRight)
+        if (pen.x + reach < clipLeft || pen.x - reach > clipRight || pen.y + reach < clip.y * pixelsPerDip ||
+            pen.y - reach > clip.bottom() * pixelsPerDip)
             continue;
-        if (fields) {
+        if (fields && pixelSize >= 5) {
+            const float fieldScale = pixelSize / GlyphAtlas::fieldEm;
             // where it is, not moved to the pixels: a field is as sharp anywhere
             const GlyphAtlas::FieldGlyph& field = atlas.fieldGlyph(*g.font, g.glyph);
             if (field.rect.empty())
@@ -77,9 +80,9 @@ void drawTextOnBrick(paint::Painter& painter, GlyphAtlas& atlas, const TextLayou
     if (color.a <= 0 || !atlas.hasFields())
         return;
     const PixelSize fieldSize = atlas.fieldAtlasSize();
-    const float scale = layout.style().size / GlyphAtlas::fieldEm;      // dips of the face a pixel of the field
     const Point range{GlyphAtlas::fieldRange / static_cast<float>(fieldSize.width), GlyphAtlas::fieldRange / static_cast<float>(fieldSize.height)};
     for (const PositionedGlyph& g : layout.glyphs()) {
+        const float scale = g.size / GlyphAtlas::fieldEm;
         const GlyphAtlas::FieldGlyph& field = atlas.fieldGlyph(*g.font, g.glyph);
         if (field.rect.empty())
             continue;

@@ -104,6 +104,7 @@ void WindowButton::paint(PaintContext& context) {
 
 TitleBar::TitleBar() {
     setWindowArea(platform::HitArea::Caption);
+    setSizePolicy(SizePolicy::Automatic, SizePolicy::Fixed);
     auto title = std::make_unique<Label>(Label::Props{.elide = true});
     title->setMargin({12, 0, 12, 0});
     title_ = title.get();

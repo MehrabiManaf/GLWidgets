@@ -58,7 +58,8 @@ class SearchView;
 // A row: the item's text, its detail muted at the end.
 class RowDelegate final : public ListDelegate {
 public:
-    RowDelegate(const std::vector<SearchItem>& items, const Shown& shown) : items_(items), shown_(shown) {}
+    RowDelegate(const std::vector<SearchItem>& items, const Shown& shown, float detailWidth)
+        : items_(items), shown_(shown), detailWidth_(detailWidth) {}
 
     std::unique_ptr<Widget> makeRow() override {
         auto row = std::make_unique<Widget>();
@@ -67,8 +68,9 @@ public:
         auto& text = row->add(std::make_unique<Label>(Label::Props{.elide = true}));
         text.setAlignment(Alignment::Stretch, Alignment::Center);
         text.setStretch(1);
-        auto& detail = row->add(std::make_unique<Label>(Label::Props{.fontSize = 12, .muted = true}));
+        auto& detail = row->add(std::make_unique<Label>(Label::Props{.fontSize = 12, .muted = true, .elide = true}));
         detail.setAlignment(Alignment::End, Alignment::Center);
+        detail.setMaximumSize({detailWidth_, unbounded});
         return row;
     }
 
@@ -81,6 +83,7 @@ public:
 private:
     const std::vector<SearchItem>& items_;
     const Shown& shown_;
+    float detailWidth_;
 };
 
 // The items shown in a tree of their folders (SearchOptions::tree): a node for each folder and each item, made again as
@@ -172,16 +175,20 @@ public:
             tree->setHeaderVisible(false);
             tree->setStretch(1);
             list_ = &tree_->list();
+            list_->setFocusable(false);
             add(std::move(tree));
-        } else {
-            list_ = &add(std::make_unique<ListView>());
-            list_->setStretch(1);
-            list_->setModel(shown_);
-            list_->setDelegate(std::make_unique<RowDelegate>(options_.items, *shown_));
         }
-        list_->setFocusable(false);         // the field keeps the focus: the keys choose for it
-        if (!tree_)
-            list_->setOnActivated([this](std::size_t row) { choose(row); });
+        if (!tree_ || options_.rankedResults) {
+            results_ = &add(std::make_unique<ListView>());
+            results_->setStretch(1);
+            results_->setModel(shown_);
+            results_->setDelegate(std::make_unique<RowDelegate>(options_.items, *shown_,
+                options_.rankedResults ? options_.size.width * 0.4f : unbounded));
+            results_->setFocusable(false);
+            results_->setOnActivated([this](std::size_t row) { choose(row); });
+            results_->setVisible(!tree_);
+            if (!tree_) list_ = results_;
+        }
     }
 
     void start() {
@@ -242,7 +249,7 @@ protected:
             return;
         event.handled = true;
         list_->setCurrent(*row);
-        if (tree_ && !itemOfRow(*row))
+        if (list_ != results_ && !itemOfRow(*row))
             toggle(*row);
         else
             pressed_ = row;
@@ -264,7 +271,7 @@ protected:
     }
 
 private:
-    std::size_t rowCount() const { return tree_ ? tree_->shownCount() : shown_->indices.size(); }
+    std::size_t rowCount() const { return list_ == results_ ? shown_->indices.size() : tree_->shownCount(); }
     // The row at `point` (its own coordinates); none over the list's scroll bar.
     std::optional<std::size_t> rowAt(Point point) const {
         const Point at = list_->mapFromRoot(mapToRoot(point));
@@ -272,12 +279,20 @@ private:
     }
     // The item a row shows (none: a folder).
     std::optional<std::size_t> itemOfRow(std::size_t row) const {
-        if (tree_)
+        if (list_ != results_)
             return row < tree_->shownCount() ? folders_->itemOf(tree_->shownNode(row)) : std::nullopt;
         return row < shown_->indices.size() ? std::optional<std::size_t>(shown_->indices[row]) : std::nullopt;
     }
 
     void filter() {
+        pressed_.reset();
+        if (tree_ && results_) {
+            const bool searching = !field_->text().empty();
+            results_->setVisible(searching);
+            tree_->setVisible(!searching);
+            list_ = searching ? results_ : &tree_->list();
+            if (!searching && treeReady_) return;
+        }
         if (options_.search) {
             // the application's: what is not an item of it left out
             shown_->indices = options_.search(field_->text());
@@ -289,11 +304,13 @@ private:
                 entries.emplace_back(translate(item.text), translate(item.detail));
             shown_->indices = searchTexts(entries, field_->text());
         }
-        if (!tree_) {
+        if (list_ == results_) {
             shown_->notifyReset();
             list_->setCurrent(shown_->indices.empty() ? std::nullopt : std::optional<std::size_t>(0));
+            if (!shown_->indices.empty()) list_->scrollTo(0);
             return;
         }
+        treeReady_ = true;
         // nothing typed: every item under its folders, the folders in order (closed, or open: `expanded`); found: under
         // their folders, open, each folder where its best item comes, the best one current
         const bool searching = !field_->text().empty();
@@ -330,7 +347,7 @@ private:
     void choose(std::size_t row) {
         const std::optional<std::size_t> item = itemOfRow(row);
         if (!item) {
-            if (tree_ && row < tree_->shownCount())
+            if (list_ != results_ && row < tree_->shownCount())
                 toggle(row);            // a folder: opened or closed
             return;
         }
@@ -351,6 +368,8 @@ private:
     LineEdit* field_ = nullptr;
     ListView* list_ = nullptr;              // the list's, or the tree's rows
     TreeView* tree_ = nullptr;
+    ListView* results_ = nullptr;
+    bool treeReady_ = false;
     std::optional<std::size_t> pressed_;    // the row of an item pressed, taken when let go on it
 };
 

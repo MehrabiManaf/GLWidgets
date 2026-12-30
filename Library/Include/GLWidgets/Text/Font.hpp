@@ -67,6 +67,8 @@ public:
     // `face`th font. Throws Error when it is not a font.
     const Font& addFont(std::span<const std::byte> data, int face = 0);
     const Font& addFontFile(const std::string& path, int face = 0);
+    // Resolve a named file once per library, as for system fallback fonts.
+    const Font& fileFont(const std::string& path, int face = 0) const;
 
     // A font of the system's for `c` (in text of `language`, a BCP 47 tag, when given): one it already loaded that has
     // it, or the one the system falls back to for it, loaded now; none when there is none (or no fallback). Each

@@ -53,12 +53,21 @@ struct TextOptions {
     std::string language;               // BCP 47 ("fa", "en"...), for shaping and line breaking; empty: the system's
 };
 
+// Non-overlapping UTF-8 ranges in order. Missing font or size inherits the
+// paragraph style. Keep a shaping boundary even for a color-only change.
+struct FontSpan {
+    std::size_t begin = 0, end = 0;
+    const Font* font = nullptr;
+    float size = 0;
+};
+
 // A glyph to draw: the pen position on its baseline.
 struct PositionedGlyph {
     const Font* font = nullptr;
     std::uint32_t glyph = 0;            // index in the font
     Point position;
     std::uint32_t cluster = 0;          // offset of the first character it shows
+    float size = 0;
 };
 
 struct TextLine {
@@ -83,6 +92,7 @@ class GLW_EXPORT TextLayout {
 public:
     TextLayout();
     TextLayout(std::string text, const TextStyle& style, const TextOptions& options = {});
+    TextLayout(std::string text, const TextStyle& style, const TextOptions& options, std::span<const FontSpan> spans);
     ~TextLayout();
     TextLayout(TextLayout&&) noexcept;
     TextLayout& operator=(TextLayout&&) noexcept;
