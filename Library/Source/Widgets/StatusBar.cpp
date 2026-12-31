@@ -16,9 +16,14 @@ StatusBar::StatusBar() {
     setPadding({10, 3, 10, 3});
     setMinimumSize({0, 24});
     setAlignment(Alignment::Stretch, Alignment::End);
-    label_ = &add(std::make_unique<Label>(Label::Props{.fontSize = 12, .muted = true, .elide = true}));
+    label_ = &add(std::make_unique<Label>(Label::Props{.muted = true, .elide = true}));
     label_->setAlignment(Alignment::Stretch, Alignment::Center);
     label_->setStretch(1);
+}
+
+void StatusBar::onStyleChanged() {
+    label_->setFontSize(fontSizeOverride() > 0 ? fontSizeOverride() : 12.0f);
+    label_->setColor(textColorOverride());
 }
 
 void StatusBar::showMessage(LocalizedText text, std::chrono::milliseconds timeout) {

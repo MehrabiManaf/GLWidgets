@@ -38,6 +38,8 @@ public:
     }
 
 protected:
+    void onRootChanged() override { onStyleChanged(); }
+    void onStyleChanged() override;
     void paint(PaintContext& context) override;
 
 private:
