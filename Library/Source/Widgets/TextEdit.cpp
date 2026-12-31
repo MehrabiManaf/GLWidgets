@@ -75,7 +75,9 @@ TextEdit::TextEdit() {
     setLayoutDirection(LayoutDirection::LeftToRight);       // code reads so, whatever the language around it
 }
 
-TextEdit::~TextEdit() = default;
+TextEdit::~TextEdit() {
+    setScrollGroup({});
+}
 
 const TextEditStyle& TextEdit::style() const {
     if (const UiContext* ui = context())
@@ -87,6 +89,7 @@ const TextEditStyle& TextEdit::style() const {
 // ---- the text ----
 
 void TextEdit::setText(std::string_view text) {
+    setVerticalOffset(0);
     blocks_.clear();
     auto rows = splitLines(text);
     lines_.assign(std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
@@ -98,7 +101,7 @@ void TextEdit::setText(std::string_view text) {
     column_.reset();
     undo_.clear();
     redo_.clear();
-    offsetY_ = 0;
+    smoothX_.stop();
     offsetX_ = 0;
     trimText();
     changed(0, 1);          // every line again
@@ -909,6 +912,13 @@ float TextEdit::maximumOffsetX() const {
     return std::max(0.0f, widest_ + textPad + 4 * digitWidth_ - text_.width);
 }
 
+void TextEdit::setScrollGroup(std::shared_ptr<ScrollGroup> group) {
+    if (group == scrollGroup_) return;
+    if (scrollGroup_) std::erase(scrollGroup_->editors_, this);
+    scrollGroup_ = std::move(group);
+    if (scrollGroup_) scrollGroup_->editors_.push_back(this);
+}
+
 void TextEdit::setVerticalOffset(double offset) {
     smoothY_.stop();
     showY(offset);
@@ -939,6 +949,12 @@ void TextEdit::showY(double offset) {
     if (offset == offsetY_)
         return;
     offsetY_ = offset;
+    if (scrollGroup_ && !scrollGroup_->syncing_) {
+        scrollGroup_->syncing_ = true;
+        for (auto* peer : scrollGroup_->editors_)
+            if (peer != this) peer->setVerticalOffset(offset);
+        scrollGroup_->syncing_ = false;
+    }
     updateInputArea();
     invalidatePaint();
 }

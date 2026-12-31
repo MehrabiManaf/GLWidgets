@@ -171,6 +171,17 @@ public:
     double verticalOffset() const { return offsetY_; }
     float horizontalOffset() const { return offsetX_; }
     void setVerticalOffset(double offset);
+    // Share vertical scrolling in DIPs between editors with matching row heights.
+    class ScrollGroup {
+        friend class TextEdit;
+        std::vector<TextEdit*> editors_;
+        bool syncing_ = false;
+    public:
+        ScrollGroup() = default;
+        ScrollGroup(const ScrollGroup&) = delete;
+        ScrollGroup& operator=(const ScrollGroup&) = delete;
+    };
+    void setScrollGroup(std::shared_ptr<ScrollGroup> group);
     void setHorizontalOffset(float offset);
     void scrollSmoothly(double vertical, float horizontal, bool aimed = false);
     // Scrolled as little as it takes for `position` to show.
@@ -282,6 +293,7 @@ private:
     bool appendedEmptyLine_ = false;  // a blank log entry is different from an empty document
     std::size_t maximumLines_ = 0, maximumBytes_ = 0, textBytes_ = 0;
     std::function<void()> onChanged_;
+    std::shared_ptr<ScrollGroup> scrollGroup_;
     std::function<void(std::vector<MenuItem>&)> onContextMenu_;
     void showMenu(Point at);                // its menu, at `at`
 
