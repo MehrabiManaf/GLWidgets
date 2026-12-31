@@ -105,7 +105,7 @@ const text::TextLayout* Label::textLayout(float width) {
         else if (alignment_ == text::TextAlignment::End)
             options.alignment = rtl ? text::TextAlignment::Left : text::TextAlignment::Right;
         const float size = fontSize_ > 0 ? fontSize_ : ui->theme.fontSize;
-        layout_.emplace(ui->translator.resolve(text_), text::TextStyle{{&ui->fonts.defaultFont()}, size}, options);
+        layout_.emplace(ui->translator.resolve(text_), text::TextStyle{{&ui->defaultFont()}, size}, options);
         layoutWidth_ = maxWidth;
         layoutRightToLeft_ = rtl;
         elided_.reset();

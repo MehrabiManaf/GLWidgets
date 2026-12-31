@@ -4,6 +4,8 @@
 
 #include <GLWidgets/Core/Assert.hpp>
 #include <GLWidgets/Text/DrawText.hpp>
+#include <GLWidgets/Text/Font.hpp>
+#include <GLWidgets/Core/Error.hpp>
 #include <GLWidgets/Widgets/Layout.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
@@ -20,15 +22,65 @@ void PaintContext::drawText(const text::TextLayout& layout, Point origin, Color 
 struct Widget::ThemeOverride {
     std::shared_ptr<const Theme> theme;
     std::optional<UiContext> local;
+    text::FontSpec font;
+    std::optional<Color> textColor;
+
+    void apply(Theme& inherited) const {
+        if (theme) inherited = *theme;
+        const float fontSize = font.size;
+        if (fontSize > 0) {
+            const float extra = std::max(0.0f, fontSize - inherited.fontSize) * 1.6f;
+            inherited.itemView.rowHeight += extra;
+            inherited.table.rowHeight += extra;
+            inherited.fontSize = inherited.textEdit.fontSize = fontSize;
+            inherited.chart.titleSize = fontSize + std::max(0.0f, inherited.chart.titleSize - inherited.chart.fontSize);
+            inherited.chart.fontSize = fontSize;
+        }
+        if (textColor) {
+            const auto ink = *textColor;
+            inherited.palette.text = inherited.textEdit.text = inherited.lineEdit.text = ink;
+            inherited.chart.text = inherited.chart.title = inherited.menuBar.text = inherited.menu.text = ink;
+            inherited.itemView.headerText = inherited.table.headerText = ink;
+            inherited.button.text = {ink, ink, ink, ink, inherited.button.text.disabled};
+        }
+    }
 };
 
+float Widget::fontSizeOverride() const { return themeOverride_ ? themeOverride_->font.size : 0; }
+std::optional<Color> Widget::textColorOverride() const { return themeOverride_ ? themeOverride_->textColor : std::nullopt; }
+
+const text::Font& UiContext::defaultFont() const { return fontOverride ? *fontOverride : fonts.defaultFont(); }
+
+text::FontSpec Widget::fontOverride() const { return themeOverride_ ? themeOverride_->font : text::FontSpec{}; }
+
+void Widget::setFontOverride(const text::FontSpec& font) {
+    if (std::isfinite(font.size) && font.size >= 0 && font.face >= 0)
+        updateOverrides(themeOverride_ ? themeOverride_->theme : nullptr, font, textColorOverride());
+}
+
+void Widget::setFontSizeOverride(float size) {
+    auto font = fontOverride();
+    font.size = size;
+    setFontOverride(font);
+}
+
+void Widget::setTextColorOverride(std::optional<Color> color) {
+    updateOverrides(themeOverride_ ? themeOverride_->theme : nullptr, fontOverride(), color);
+}
+
 void Widget::setThemeOverride(std::shared_ptr<const Theme> theme) {
-    if (!theme && !themeOverride_) return;
-    if (theme && themeOverride_ && theme == themeOverride_->theme) return;
+    updateOverrides(std::move(theme), fontOverride(), textColorOverride());
+}
+
+void Widget::updateOverrides(std::shared_ptr<const Theme> theme, const text::FontSpec& font, std::optional<Color> textColor) {
+    if (font == fontOverride() && textColor == textColorOverride() &&
+        theme == (themeOverride_ ? themeOverride_->theme : nullptr)) return;
     auto previous = std::move(themeOverride_);
-    if (theme) {
+    if (theme || font != text::FontSpec{} || textColor) {
         themeOverride_ = std::make_unique<ThemeOverride>();
         themeOverride_->theme = std::move(theme);
+        themeOverride_->font = font;
+        themeOverride_->textColor = textColor;
     }
     if (root()) {
         updateContext(false);
@@ -101,7 +153,12 @@ void Widget::updateContext(bool rootChanged) {
         auto& local = themeOverride_->local;
         if (ui_) {
             local.emplace(*ui_);
-            local->theme = *themeOverride_->theme;
+            themeOverride_->apply(local->theme);
+            const auto& spec = themeOverride_->font;
+            if (spec.bold || spec.italic || spec.underline || spec.strikeout || !spec.file.empty()) {
+                try { local->fontOverride = &local->fonts.resolve(spec); }
+                catch (const Error&) { local->fontOverride = &local->fonts.defaultFont(); }
+            }
             ui_ = &*local;
         } else local.reset();
     }

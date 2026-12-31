@@ -100,7 +100,7 @@ void ProgressBar::paint(PaintContext& context) {
                     style.checkedBorder, style.checkedBevel);
     if (!showPercentage_) return;
     const auto caption = context.ui.translator.locale().number(fraction() * 100) + "%";
-    const text::TextLayout label(caption, {{&context.ui.fonts.defaultFont()}, 12});
+    const text::TextLayout label(caption, {{&context.ui.defaultFont()}, context.ui.theme.fontSize});
     if (label.size().width + 4 > track.width || label.size().height + 2 > track.height) return;
     const auto origin = track.center() - Point{label.size().width / 2, label.size().height / 2};
     // Draw each part of a digit once, even when the fill crosses the text.

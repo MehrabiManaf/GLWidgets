@@ -204,6 +204,19 @@ GlyphAtlas::GlyphAtlas(paint::TextureId texture, int size, paint::TextureId fiel
 
 GlyphAtlas::~GlyphAtlas() = default;
 
+// Apply the same outline changes at bitmap and distance-field resolutions.
+static void styleOutline(FT_Outline& outline, const Font& font, float em) {
+    if (font.impl().italic) {
+        FT_Matrix shear{65536, 13107, 0, 65536};
+        FT_Outline_Transform(&outline, &shear);
+    }
+    if (font.impl().bold) {
+        const auto strength = static_cast<FT_Pos>(std::lround(em / 32));
+        FT_Outline_Embolden(&outline, strength);
+        FT_Outline_Translate(&outline, -strength / 2, -strength / 2);
+    }
+}
+
 const GlyphAtlas::Glyph& GlyphAtlas::glyph(const Font& font, std::uint32_t glyph, float pixelSize, int subpixel) {
     Impl& d = *impl_;
     Page& page = d.coverage;
@@ -218,8 +231,10 @@ const GlyphAtlas::Glyph& GlyphAtlas::glyph(const Font& font, std::uint32_t glyph
     FT_Set_Char_Size(face, 0, static_cast<FT_F26Dot6>(key.quarterPixels) * 16, 72, 72);
     // light hinting: vertical only, so the horizontal placement stays the shaper's
     if (FT_Load_Glyph(face, glyph, FT_LOAD_TARGET_LIGHT | FT_LOAD_NO_BITMAP) == 0) {
-        if (face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+        if (face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+            styleOutline(face->glyph->outline, font, pixelSize * 64);
             FT_Outline_Translate(&face->glyph->outline, static_cast<FT_Pos>(key.subpixel) * 16, 0);
+        }
         if (FT_Render_Glyph(face->glyph, FT_RENDER_MODE_LIGHT) == 0) {
             const FT_Bitmap& bitmap = face->glyph->bitmap;
             result.left = face->glyph->bitmap_left;
@@ -264,6 +279,7 @@ const GlyphAtlas::FieldGlyph& GlyphAtlas::fieldGlyph(const Font& font, std::uint
     if (FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) == 0 &&
         face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
         std::vector<detail::FieldContour> contours;
+        styleOutline(face->glyph->outline, font, font.impl().unitsPerEm);
         Outline outline{&contours, static_cast<double>(fieldEm) / font.impl().unitsPerEm, {}};
         const FT_Outline_Funcs funcs{moveTo, lineTo, conicTo, cubicTo, 0, 0};
         FT_Outline_Decompose(&face->glyph->outline, &funcs, &outline);

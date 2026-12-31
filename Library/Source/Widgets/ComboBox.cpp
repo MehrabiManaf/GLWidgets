@@ -121,7 +121,7 @@ void ComboBox::open(std::string typed) {
 Size ComboBox::leastSize() const {
     Size text{12, 18};
     if (const auto* ui = context())
-        text = glw::text::TextLayout("?", glw::text::TextStyle{{&ui->fonts.defaultFont()}, ui->theme.fontSize}).size();
+        text = glw::text::TextLayout("?", glw::text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize}).size();
     const auto own = minimumSize();
     return {std::max(own.width, std::ceil(text.width) + padding().horizontal() + 4),
         std::max(own.height, std::ceil(text.height) + padding().vertical())};
@@ -132,7 +132,7 @@ Size ComboBox::measureContent(Size) {
     const UiContext* ui = context();
     if (!ui)
         return {40, 18};
-    const text::TextStyle style{{&ui->fonts.defaultFont()}, ui->theme.fontSize};
+    const text::TextStyle style{{&ui->defaultFont()}, ui->theme.fontSize};
     float width = 40, height = 0;
     for (const LocalizedText& item : items_) {
         const text::TextLayout layout(ui->translator.resolve(item), style);

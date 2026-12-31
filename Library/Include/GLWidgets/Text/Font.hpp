@@ -29,6 +29,15 @@ struct FontMetrics {
     float lineHeight() const { return ascent + descent + lineGap; }
 };
 
+// A zero size inherits the local theme. The font cache is independent of size.
+struct FontSpec {
+    float size = 0;
+    bool bold = false, italic = false, underline = false, strikeout = false;
+    std::string file;
+    int face = 0;
+    friend bool operator==(const FontSpec&, const FontSpec&) = default;
+};
+
 class FontLibrary;
 
 class GLW_EXPORT Font {
@@ -62,6 +71,7 @@ public:
     FontLibrary& operator=(const FontLibrary&) = delete;
 
     const Font& defaultFont() const;
+    const Font& resolve(const FontSpec& spec) const;
 
     // Loads a font from the bytes of a TrueType / OpenType file (copied) or from a file; of a collection (.ttc), its
     // `face`th font. Throws Error when it is not a font.

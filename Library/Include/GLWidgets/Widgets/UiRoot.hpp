@@ -23,6 +23,7 @@
 
 namespace glw::text {
 class FontLibrary;
+class Font;
 class GlyphAtlas;
 } // namespace glw::text
 
@@ -43,6 +44,8 @@ struct UiContext {
     Scheduler* scheduler = nullptr;         // timers and animations; none: things happen at once, no tooltips
     IconAtlas* icons = nullptr;             // where SVG icons are rasterized; none: they draw nothing
     ImageStore* images = nullptr;           // the images widgets make themselves (a heat map's); none: they draw without
+    const text::Font* fontOverride = nullptr;
+    GLW_EXPORT const text::Font& defaultFont() const;
 };
 
 class UiRoot;

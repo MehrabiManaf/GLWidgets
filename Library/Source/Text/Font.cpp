@@ -73,6 +73,7 @@ FontMetrics Font::metrics(float size) const {
 struct FontLibrary::Impl {
     FT_Library freetype = nullptr;
     std::vector<std::unique_ptr<Font>> fonts;       // the first is the default font
+    std::map<std::pair<const Font*, unsigned>, const Font*> variants;
     bool systemFallback = true;
     std::unordered_map<char32_t, const Font*> fallbacks;            // each character looked for: its font, or none
     std::map<std::pair<std::string, int>, const Font*> files;
@@ -128,6 +129,23 @@ const Font& FontLibrary::fileFont(const std::string& path, int face) const {
     if (auto found = impl_->files.find(key); found != impl_->files.end()) return *found->second;
     const auto& font = const_cast<FontLibrary*>(this)->addFontFile(path, face);
     impl_->files.emplace(key, &font);
+    return font;
+}
+
+const Font& FontLibrary::resolve(const FontSpec& spec) const {
+    const auto& base = spec.file.empty() ? defaultFont() : fileFont(spec.file, spec.face);
+    const unsigned flags = unsigned(spec.bold) | (spec.italic << 1) | (spec.underline << 2) | (spec.strikeout << 3);
+    if (!flags) return base;
+    const auto key = std::pair(&base, flags);
+    if (const auto found = impl_->variants.find(key); found != impl_->variants.end()) return *found->second;
+    // Atlas entries are keyed by Font identity. Keep styled outlines separate from the original face.
+    const auto& font = const_cast<FontLibrary*>(this)->addFont(base.impl().data, spec.file.empty() ? 0 : spec.face);
+    auto& data = font.impl();
+    data.bold = spec.bold;
+    data.italic = spec.italic;
+    data.underline = spec.underline;
+    data.strikeout = spec.strikeout;
+    impl_->variants.emplace(key, &font);
     return font;
 }
 

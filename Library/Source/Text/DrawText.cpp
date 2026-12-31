@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Abdolmanaf Mehrabi Sisakht
 // SPDX-License-Identifier: MIT
 #include <GLWidgets/Text/DrawText.hpp>
+#include "Text/FontImpl.hpp"
 
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Text/GlyphAtlas.hpp>
@@ -22,6 +23,20 @@ void drawText(paint::Painter& painter, GlyphAtlas& atlas, const TextLayout& layo
     const float pixelScale = transform.scale * pixelsPerDip;
     if (color.a <= 0 && spans.empty())
         return;
+    if (!layout.style().fonts.empty()) {
+        const auto& font = layout.style().fonts.front()->impl();
+        if (font.underline || font.strikeout) {
+            const float em = layout.style().size;
+            const float width = std::max(1.0f / pixelScale, em / 16);
+            for (const auto& line : layout.lines()) {
+                const auto mark = [&](float y) {
+                    painter.fillRect({origin.x + line.left, origin.y + line.baseline + y, line.width, width}, color);
+                };
+                if (font.underline) mark(em * 0.24f);
+                if (font.strikeout) mark(-em * 0.3f);
+            }
+        }
+    }
     const PixelSize atlasSize = atlas.size();
     // zoomed (a canvas's text): distance fields, made once and sharp at any scale, instead of a bitmap for each size
     const bool fields = atlas.hasFields() && std::abs(transform.scale - 1.0f) > 1e-3f;

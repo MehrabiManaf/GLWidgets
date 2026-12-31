@@ -189,7 +189,7 @@ const text::TextLayout* LineEdit::textLayout() {
         return nullptr;
     if (!layout_) {
         // aligned here (textOrigin), not by the layout
-        layout_.emplace(shown(), text::TextStyle{{&ui->fonts.defaultFont()}, ui->theme.fontSize},
+        layout_.emplace(shown(), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize},
                         text::TextOptions{.alignment = text::TextAlignment::Left});
     }
     return &*layout_;
@@ -200,7 +200,7 @@ const text::TextLayout* LineEdit::placeholderLayout() {
     if (!ui)
         return nullptr;
     if (!placeholderLayout_) {
-        placeholderLayout_.emplace(translate(placeholder_), text::TextStyle{{&ui->fonts.defaultFont()}, ui->theme.fontSize},
+        placeholderLayout_.emplace(translate(placeholder_), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize},
                                    text::TextOptions{.alignment = text::TextAlignment::Left});
     }
     return &*placeholderLayout_;

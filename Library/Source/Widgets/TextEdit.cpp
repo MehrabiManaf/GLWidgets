@@ -716,7 +716,7 @@ void TextEdit::setFonts(std::vector<const text::Font*> fonts) {
 std::vector<const text::Font*> TextEdit::fonts() const {
     std::vector<const text::Font*> result = fonts_;
     if (const UiContext* ui = context()) {
-        const text::Font* fallback = &ui->fonts.defaultFont();
+        const text::Font* fallback = &ui->defaultFont();
         if (std::find(result.begin(), result.end(), fallback) == result.end())
             result.push_back(fallback);
     }

@@ -49,6 +49,7 @@ class Painter;
 
 namespace glw::text {
 class TextLayout;
+struct FontSpec;
 struct ColorSpan;
 } // namespace glw::text
 
@@ -197,6 +198,13 @@ public:
     Widget();
     // Theme for this subtree only. Pass nullptr to inherit the enclosing theme again.
     void setThemeOverride(std::shared_ptr<const Theme> theme);
+    // Inherit all other style changes. A size of zero and an empty color restore inheritance.
+    void setFontOverride(const text::FontSpec& font);
+    text::FontSpec fontOverride() const;
+    void setFontSizeOverride(float size);
+    float fontSizeOverride() const;
+    void setTextColorOverride(std::optional<Color> color);
+    std::optional<Color> textColorOverride() const;
     virtual ~Widget();
     Widget(const Widget&) = delete;
     Widget& operator=(const Widget&) = delete;
@@ -417,6 +425,7 @@ private:
     Widget* parent_ = nullptr;
     UiRoot* uiRoot_ = nullptr;                          // set on the root's content only
     struct ThemeOverride;
+    void updateOverrides(std::shared_ptr<const Theme> theme, const text::FontSpec& font, std::optional<Color> textColor);
     std::unique_ptr<ThemeOverride> themeOverride_;
     const UiContext* ui_ = nullptr;
     std::vector<std::unique_ptr<Widget>> children_;

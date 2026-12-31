@@ -217,7 +217,7 @@ const text::TextLayout* Chart::textLayout(const std::string& text, float size) c
         return found->second.get();
     if (texts_.size() > 4096)       // a feed of ever new labels: begun again
         texts_.clear();
-    auto made = std::make_unique<text::TextLayout>(text, text::TextStyle{{&ui->fonts.defaultFont()}, size});
+    auto made = std::make_unique<text::TextLayout>(text, text::TextStyle{{&ui->defaultFont()}, size});
     return texts_.emplace(std::move(key), std::move(made)).first->second.get();
 }
 
