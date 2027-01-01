@@ -151,10 +151,38 @@ private:
     paint::Edge hinge_ = paint::Edge::Top;              // its side toward its anchor: what it unfolds from
 };
 
+// The application owns its platform and each device supplied by the factory. All callbacks except
+// wakeUp run on the UI thread. wakeUp schedules a future pump and must never enter it synchronously.
+struct ApplicationHost {
+    std::unique_ptr<platform::Platform> platform;
+    std::function<std::unique_ptr<rhi::Device>(platform::Platform&)> createDevice;
+    std::function<TimePoint()> clock;
+    std::function<void()> wakeUp;
+    // Apply batched state once after input and posted work, before timers and animations.
+    std::function<void()> commit;
+};
+
+struct FrameResult {
+    // No deadline means sleep until an event or wakeUp. A deadline of now requests the next display frame.
+    std::optional<TimePoint> nextWake;
+    std::optional<int> exitCode;
+    bool submitted = false;
+    bool retry = false;
+};
+
 class GLW_EXPORT Application {
 public:
+#ifndef GLW_EXTERNAL_HOST_ONLY
     // Throws Error when the platform or the GPU cannot start.
     Application();
+#endif
+    explicit Application(ApplicationHost host);
+    // One nonblocking UI turn. The supplied platform and command list must support nonblocking poll and acquisition.
+    FrameResult pump();
+    // Between turns, before a native surface disappears, detach every surface. The host quiesces the device first.
+    // Restore retains the widget trees and CPU images. Rebind any host-owned textures after replacing the device.
+    void suspendSurfaces();
+    void restoreSurfaces(bool replaceDevice = false);
     ~Application();
     Application(const Application&) = delete;
     Application& operator=(const Application&) = delete;

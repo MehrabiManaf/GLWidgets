@@ -49,6 +49,11 @@ ImageStore::ImageStore(std::function<paint::TextureId(rhi::Filter)> newTexture) 
 
 ImageStore::~ImageStore() = default;
 
+void ImageStore::releaseDeviceResources() {
+    for (auto& entry : impl_->entries)
+        entry->gpu.reset();
+}
+
 ImageStore::Image ImageStore::make(rhi::Filter filter) {
     auto entry = std::make_unique<Entry>();
     entry->texture = impl_->newTexture ? impl_->newTexture(filter) : impl_->next++;

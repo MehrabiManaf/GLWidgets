@@ -6,7 +6,9 @@
 #include "Check.hpp"
 #include "TestUi.hpp"
 
+#include <GLWidgets/Core/Error.hpp>
 #include <GLWidgets/Paint/DrawList.hpp>
+#include <GLWidgets/Widgets/Application.hpp>
 #include <GLWidgets/Widgets/Animation.hpp>
 #include <GLWidgets/Widgets/Button.hpp>
 #include <GLWidgets/Widgets/Label.hpp>
@@ -401,4 +403,33 @@ TEST(aTooltipHasATitleATextAndANote) {
     CHECK(host.open().empty());
     a.setToolTip(ToolTip{});                    // empty: none
     CHECK(!a.toolTip());
+}
+
+TEST(HostCommitRunsAfterPostsAndBeforeDueTimers) {
+    TimePoint now{};
+    Scheduler scheduler([&] { return now; });
+    Timer timer;
+    std::string order;
+    timer.start(scheduler, 10ms, [&] { order += 't'; });
+    scheduler.post([&] { order += 'p'; });
+    now += 10ms;
+    scheduler.tick([&] { order += 'c'; });
+    CHECK(order == "pct");
+    CHECK(!scheduler.nextDeadline());
+}
+
+TEST(AnIncompleteApplicationHostFailsBeforeStartingTheDevice) {
+    bool rejected = false;
+    bool called = false;
+    ApplicationHost host;
+    host.createDevice = [&](platform::Platform&) {
+        called = true;
+        return std::unique_ptr<rhi::Device>{};
+    };
+    try {
+        Application app(std::move(host));
+    } catch (const Error&) {
+        rejected = true;
+    }
+    CHECK(rejected && !called);
 }

@@ -37,11 +37,7 @@ add_library(GLWidgets ${GLW_LIB_TYPE}
     Source/Paint/PainterScene.cpp
     Source/Paint/Renderer.cpp
     Source/Platform/Platform.cpp
-    Source/Platform/Sdl/SdlKeys.cpp
-    Source/Platform/Sdl/SdlPlatform.cpp
-    Source/Platform/Sdl/SdlWindow.cpp
     Source/Rhi/Device.cpp
-    Source/Rhi/SdlGpu/SdlGpuDevice.cpp
     Source/Text/DrawText.cpp
     Source/Text/DistanceField.cpp
     Source/Text/Font.cpp
@@ -127,12 +123,21 @@ target_include_directories(GLWidgets
         Source)
 target_compile_features(GLWidgets PUBLIC cxx_std_20)
 target_link_libraries(GLWidgets PRIVATE ${GLW_SDL3_TARGET} glw_freetype glw_harfbuzz glw_sheenbidi glw_unibreak glw_thorvg)
+if(GLW_EXTERNAL_HOST_ONLY)
+    target_compile_definitions(GLWidgets PUBLIC GLW_EXTERNAL_HOST_ONLY)
+else()
+    target_sources(GLWidgets PRIVATE
+        Source/Platform/Sdl/SdlKeys.cpp
+        Source/Platform/Sdl/SdlPlatform.cpp
+        Source/Platform/Sdl/SdlWindow.cpp
+        Source/Rhi/SdlGpu/SdlGpuDevice.cpp)
+endif()
 if(WIN32)
     target_link_libraries(GLWidgets PRIVATE dwmapi comctl32)    # rounded windows and shadows; the frame's messages
     target_link_libraries(GLWidgets PRIVATE dwrite)     # the system's fonts for what the text's do not have
 elseif(APPLE)
     target_link_libraries(GLWidgets PRIVATE "-framework CoreText" "-framework CoreFoundation")
-else()
+elseif(NOT GLW_EXTERNAL_HOST_ONLY)
     # Wayland's drag-and-drop between the application's windows (docking across them), when wayland-client is there
     find_package(PkgConfig)
     if(PkgConfig_FOUND)
@@ -156,6 +161,6 @@ else()
 endif()
 
 option(GLW_OPENGL_FALLBACK "Include the legacy desktop OpenGL 3.3 fallback" ON)
-if(GLW_OPENGL_FALLBACK)
+if(GLW_OPENGL_FALLBACK AND NOT GLW_EXTERNAL_HOST_ONLY)
     add_subdirectory(Source/Rhi/OpenGL)
 endif()

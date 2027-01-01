@@ -117,6 +117,11 @@ UiRoot::~UiRoot() {
         drag_.reset();
     }
     hideToolTip(false);
+    // A composite's destructor can remove a child after a sibling has already been
+    // destroyed. forget() must not walk stale paths or call handlers during teardown.
+    tipFor_ = focus_ = capture_ = dropTarget_ = nullptr;
+    buttonsDown_ = 0;
+    hovered_.clear();
     content_.reset();       // its widgets first, while what they may tell it (shortcuts) is whole
 }
 

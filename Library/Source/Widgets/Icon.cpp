@@ -211,6 +211,10 @@ IconAtlas::IconAtlas(paint::TextureId texture, int size) : impl_(std::make_uniqu
 
 IconAtlas::~IconAtlas() = default;
 
+void IconAtlas::releaseDeviceResources() {
+    impl_->gpu.reset();
+}
+
 namespace {
 
 constexpr unsigned edgeCoverage = 96;

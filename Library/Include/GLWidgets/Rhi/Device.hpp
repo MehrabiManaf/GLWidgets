@@ -148,7 +148,9 @@ protected:
     Device() = default;
 };
 
+#ifndef GLW_EXTERNAL_HOST_ONLY
 // A device for the windows of `platform`, which must outlive it. Throws Error when the system has no GPU API GLWidgets can use.
 GLW_EXPORT std::unique_ptr<Device> createDevice(platform::Platform& platform, const DeviceDesc& desc = {});
+#endif
 
 } // namespace glw::rhi

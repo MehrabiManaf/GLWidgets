@@ -11,7 +11,9 @@
 include(FetchContent)
 
 # ---- SDL3 (zlib): windows, events, input, clipboard, GPU (Vulkan / Direct3D 12 / Metal) ----
-if(GLW_USE_SYSTEM_SDL3)
+if(GLW_EXTERNAL_HOST_ONLY)
+    set(GLW_SDL3_TARGET "")
+elseif(GLW_USE_SYSTEM_SDL3)
     find_package(SDL3 3.4 CONFIG REQUIRED)
     set(GLW_SDL3_TARGET SDL3::SDL3)
 else()

@@ -94,6 +94,27 @@ Then, in `build/<preset>/bin`:
 The shaders are compiled ahead of time and committed (`Library/Source/Paint/PainterShaders.hpp`). To change one, edit
 `Library/Shaders/*.hlsl` and run `python Tools/CompileShaders.py`, which says which compilers it needs.
 
+## Driving the application from another event loop
+
+Pass an `ApplicationHost` to `glw::Application` when the embedding application owns the event loop.
+Supply a platform and a factory for its GPU device. The application takes ownership of both objects.
+Use a nonblocking platform poll and surface acquisition. Call `pump()` on the UI thread after opening
+a window, on input and on each requested frame. Check the returned `exitCode` before scheduling more work.
+A `nextWake` at or before the current time requests the next display frame. With no deadline, wait for
+input or a wakeup. A failed acquisition sets `retry`. Try again on a later frame.
+
+The optional clock supplies the scheduler's time. The wakeup callback can run on a worker thread
+and should schedule a future UI turn. The optional commit callback runs once after queued input and
+posted work, before timers and animations. Avoid reentering the application from callbacks.
+
+Between frames, quiesce the device and call `suspendSurfaces()` before native windows lose their
+surfaces. Call `restoreSurfaces()` when they are ready again, or `restoreSurfaces(true)` to replace
+the device as well. Rebind any textures owned by the host before the next frame.
+
+Configure with `-DGLW_EXTERNAL_HOST_ONLY=ON` to omit SDL, the built-in platform and GPU backends,
+the default application constructor, examples and benchmarks. Link `GLWidgets::GLWidgets` to inherit
+the matching header definitions. The headless tests remain available.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

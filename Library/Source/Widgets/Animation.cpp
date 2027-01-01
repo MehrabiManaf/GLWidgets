@@ -40,7 +40,7 @@ void Scheduler::post(std::function<void()> fn) {
         wakeUp_();
 }
 
-void Scheduler::tick() {
+void Scheduler::tick(const std::function<void()>& commit) {
     // what was posted, first: what a worker found may start timers and animations
     if (hasPosted_) {
         std::vector<std::function<void()>> posted;
@@ -52,6 +52,8 @@ void Scheduler::tick() {
         for (auto& fn : posted)
             fn();
     }
+    if (commit)
+        commit();
     const TimePoint at = now();
     // timers first (one may start an animation), each that is due once; a handler may start or stop others
     for (Timer* t : std::vector(timers_)) {

@@ -65,6 +65,7 @@ class GLW_EXPORT IconAtlas {
 public:
     explicit IconAtlas(paint::TextureId texture, int size = 1024);
     ~IconAtlas();
+    void releaseDeviceResources();
     IconAtlas(const IconAtlas&) = delete;
     IconAtlas& operator=(const IconAtlas&) = delete;
 
