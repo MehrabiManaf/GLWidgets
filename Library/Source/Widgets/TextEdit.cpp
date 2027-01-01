@@ -201,7 +201,7 @@ void TextEdit::spliceStyles(TextPosition from, TextPosition end, TextPosition af
 void TextEdit::appendBlock(std::string_view text, const TextBlockStyle& style) {
     if (text.empty()) return;
     const bool follow = offsetY_ >= maximumOffsetY() - 0.5;
-    Edit edit{{lines_.size() - 1, lines_.back().size()}, {}, normalized(text)};
+    Edit edit{{lines_.size() - 1, lines_.back().size()}, {}, normalized(text), {}, {}};
     if (style != TextBlockStyle{}) edit.insertedStyles.push_back({{edit.at, endOf(edit.at, edit.inserted)}, style});
     apply(edit);
     Step step{.anchorBefore = anchor_, .caretBefore = caret_, .anchorAfter = anchor_, .caretAfter = caret_};
@@ -410,7 +410,7 @@ void TextEdit::edit(const TextRange& range, std::string_view text, bool typing, 
     std::string inserted = normalized(text);
     if (from == to && inserted.empty())
         return;
-    Step step{.edits = {{from, this->text({from, to}), std::move(inserted)}}, .anchorBefore = anchor_, .caretBefore = caret_, .typing = typing};
+    Step step{.edits = {{from, this->text({from, to}), std::move(inserted), {}, {}}}, .anchorBefore = anchor_, .caretBefore = caret_, .typing = typing};
     auto& change = step.edits.front();
     if (clip && clip->text == change.inserted) {
         // Only the first line shares the insertion column. Gaps retain the destination's default style.
@@ -473,7 +473,7 @@ void TextEdit::appendLines(std::span<const AppendLine> lines) {
         if (rows.size() == maximumLines_) break;
     }
     if (undoEnabled_) {
-        Edit edit{end, {}, {}};
+        Edit edit{end, {}, {}, {}, {}};
         for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
             if (!empty || it != rows.rbegin()) edit.inserted += '\n';
             edit.inserted += it->text;
@@ -744,9 +744,9 @@ void TextEdit::indent(bool out) {
         if (out) {
             const std::size_t n = std::min(leadingSpaces(lines_[l]), width);
             if (n > 0)
-                step.edits.push_back({{l, 0}, lines_[l].substr(0, n), std::string()});
+                step.edits.push_back({{l, 0}, lines_[l].substr(0, n), std::string(), {}, {}});
         } else {
-            step.edits.push_back({{l, 0}, std::string(), std::string(width, ' ')});
+            step.edits.push_back({{l, 0}, std::string(), std::string(width, ' '), {}, {}});
         }
     }
     if (step.edits.empty())
