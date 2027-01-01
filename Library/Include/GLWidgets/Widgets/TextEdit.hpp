@@ -37,6 +37,7 @@
 
 namespace glw::text {
 class Font;
+struct FontSpec;
 class TextLayout;
 } // namespace glw::text
 
@@ -71,6 +72,8 @@ struct TextBlockStyle {
     const text::Font* font = nullptr; // owned by the application's font library
     float size = 0;                   // zero inherits the editor's size
     bool underline = false, strikeout = false;
+    // Optional portable face for documents created before mounting. Size and decorations use the fields above.
+    std::shared_ptr<const text::FontSpec> face;
     friend bool operator==(const TextBlockStyle&, const TextBlockStyle&) = default;
 };
 
@@ -83,6 +86,10 @@ public:
 
     // Its text, lines separated by \n (\r\n and \r read as \n). Undo forgets.
     void setText(std::string_view text);
+    struct Block { TextRange range; TextBlockStyle style; };
+    // Load sorted, disjoint ranges in the normalized document without adding undo steps.
+    void setStyledText(std::string_view text, std::vector<Block> blocks);
+    std::span<const Block> styledBlocks() const { return blocks_; }
     std::string text() const;
     std::size_t lineCount() const { return lines_.size(); }
     const std::string& line(std::size_t index) const { return lines_[index]; }
@@ -96,6 +103,9 @@ public:
     // Continue the last logical line. Only explicit newlines add logical lines.
     void appendBlock(std::string_view text, const TextBlockStyle& style = {});
     void setBlockStyle(TextRange range, const TextBlockStyle& style);
+    // Edit independent attributes of all runs, including gaps, in one undo step.
+    void formatBlocks(TextRange range, const std::function<void(TextBlockStyle&)>& change);
+    void setOnFormattingChanged(std::function<void()> handler) { onFormattingChanged_ = std::move(handler); }
     TextBlockStyle blockStyleAt(TextPosition position) const;
     void setWrap(bool wrap);
     bool wrap() const { return wrap_; }
@@ -222,8 +232,7 @@ private:
         struct Decoration { Rect rect; Color color; };
         std::vector<Decoration> backgrounds, marks;
     };
-    friend struct TextClipboard;
-    struct Block { TextRange range; TextBlockStyle style; };
+    void applyFormatting(TextRange range, std::vector<Block> blocks);
     // An edit, as undo does it again: `inserted` put at `at` where `removed` was.
     struct Edit {
         TextPosition at;
@@ -296,6 +305,7 @@ private:
     bool appendedEmptyLine_ = false;  // a blank log entry is different from an empty document
     std::size_t maximumLines_ = 0, maximumBytes_ = 0, textBytes_ = 0;
     std::function<void()> onChanged_;
+    std::function<void()> onFormattingChanged_;
     std::shared_ptr<ScrollGroup> scrollGroup_;
     std::function<void(std::vector<MenuItem>&)> onContextMenu_;
     void showMenu(Point at);                // its menu, at `at`

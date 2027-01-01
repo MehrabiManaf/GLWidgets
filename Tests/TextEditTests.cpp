@@ -90,6 +90,31 @@ TEST(inlineBlocksReflowAndKeepFormattingAcrossEdits) {
     CHECK(edit.blockStyleAt({0, 1}) == TextBlockStyle{});
 }
 
+TEST(styledDocumentKeepsOtherAttributesAndUndoesFormattingTogether) {
+    Edited e;
+    auto& edit = *e.edit;
+    const TextBlockStyle title{.size = 24, .face = std::make_shared<text::FontSpec>(text::FontSpec{.bold = true})};
+    edit.setStyledText("آhi\nx!", {{{{0, 0}, {0, 1}}, title}, {{{0, 0}, {0, 3}}, title},
+                                {{{0, 2}, {0, 4}}, title}, {{{1, 0}, {1, 2}}, {.underline = true}}});
+    CHECK(edit.styledBlocks().size() == 2 && !edit.canUndo());
+    int formatted = 0, changed = 0;
+    edit.setOnFormattingChanged([&] { ++formatted; });
+    edit.setOnChanged([&] { ++changed; });
+    edit.select({1, 1}, {0, 2});
+    const Color green{0, 1, 0};
+    edit.formatBlocks(edit.selection(), [&](TextBlockStyle& s) { s.foreground = green; });
+    CHECK(formatted == 1 && changed == 0 && edit.hasSelection());
+    CHECK(edit.blockStyleAt({0, 0}) == title && edit.blockStyleAt({0, 2}).face == title.face);
+    CHECK(edit.blockStyleAt({0, 3}).foreground == green && edit.blockStyleAt({1, 0}).underline);
+    CHECK(!edit.blockStyleAt({1, 1}).foreground);
+    edit.undo();
+    CHECK(!edit.canUndo() && edit.blockStyleAt({0, 2}) == title && !edit.blockStyleAt({1, 0}).foreground);
+    edit.redo();
+    CHECK(edit.blockStyleAt({1, 0}).foreground == green && formatted == 3 && changed == 0);
+    edit.formatBlocks(edit.selection(), [&](TextBlockStyle& s) { s.foreground = green; });
+    CHECK(formatted == 3);
+}
+
 TEST(clipboardKeepsClippedBlocksAcrossEditorsAndUndo) {
     const TextBlockStyle first{.foreground = Color{1, 0, 0}, .background = Color{0, 1, 0, .5f},
                                .font = &tests::testContext().fonts.defaultFont(), .size = 24, .underline = true};

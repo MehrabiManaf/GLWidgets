@@ -96,10 +96,26 @@ const TextEditStyle& TextEdit::style() const {
 // ---- the text ----
 
 void TextEdit::setText(std::string_view text) {
+    setStyledText(text, {});
+}
+
+void TextEdit::setStyledText(std::string_view text, std::vector<Block> blocks) {
     setVerticalOffset(0);
-    blocks_.clear();
     auto rows = splitLines(text);
     lines_.assign(std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+    TextPosition previous{};
+    const auto valid = [this](TextPosition p) {
+        return p == clamped(p) && (p.column == lines_[p.line].size() ||
+               (static_cast<unsigned char>(lines_[p.line][p.column]) & 0xc0) != 0x80);
+    };
+    std::erase_if(blocks, [&](const Block& block) {
+        const auto [from, to] = block.range;
+        if (from < previous || from >= to || !valid(from) || !valid(to) ||
+            block.style == TextBlockStyle{}) return true;
+        previous = to;
+        return false;
+    });
+    blocks_ = std::move(blocks);
     appendedEmptyLine_ = false;
     textBytes_ = lines_.size() - 1;
     for (const auto& line : lines_) textBytes_ += line.size();
@@ -198,12 +214,46 @@ void TextEdit::appendBlock(std::string_view text, const TextBlockStyle& style) {
 void TextEdit::setBlockStyle(TextRange range, const TextBlockStyle& style) {
     auto from = clamped(std::min(range.from, range.to)), to = clamped(std::max(range.from, range.to));
     if (from == to) return;
-    Edit edit{.at = from, .styleEnd = to};
-    if (style != TextBlockStyle{}) edit.insertedStyles.push_back({{from, to}, style});
+    std::vector<Block> blocks;
+    if (style != TextBlockStyle{}) blocks.push_back({{from, to}, style});
+    applyFormatting({from, to}, std::move(blocks));
+}
+
+void TextEdit::formatBlocks(TextRange range, const std::function<void(TextBlockStyle&)>& change) {
+    const auto from = clamped(std::min(range.from, range.to)), to = clamped(std::max(range.from, range.to));
+    if (from == to || !change) return;
+    auto at = from;
+    std::vector<Block> result;
+    bool changed = false;
+    const auto append = [&](TextPosition end, const TextBlockStyle& original) {
+        if (at >= end) return;
+        auto style = original;
+        change(style);
+        changed |= style != original;
+        if (style != TextBlockStyle{}) {
+            if (!result.empty() && result.back().range.to == at && result.back().style == style)
+                result.back().range.to = end;
+            else result.push_back({{at, end}, std::move(style)});
+        }
+        at = end;
+    };
+    auto it = std::lower_bound(blocks_.begin(), blocks_.end(), from,
+        [](const Block& b, TextPosition p) { return b.range.to <= p; });
+    for (; it != blocks_.end() && it->range.from < to; ++it) {
+        append(it->range.from, {});
+        append(std::min(to, it->range.to), it->style);
+    }
+    append(to, {});
+    if (changed) applyFormatting({from, to}, std::move(result));
+}
+
+void TextEdit::applyFormatting(TextRange range, std::vector<Block> blocks) {
+    Edit edit{.at = range.from, .insertedStyles = std::move(blocks), .styleEnd = range.to};
     apply(edit);
     Step step{.anchorBefore = anchor_, .caretBefore = caret_, .anchorAfter = anchor_, .caretAfter = caret_};
     step.edits.push_back(std::move(edit));
     record(std::move(step));
+    if (onFormattingChanged_) onFormattingChanged_();
 }
 
 TextPosition TextEdit::apply(Edit& edit) {
@@ -479,6 +529,7 @@ void TextEdit::undo() {
     if (!trimText()) redo_.push_back(std::move(step));
     notifyCaret();
     scrollTo(caret_);
+    if (formatting && onFormattingChanged_) onFormattingChanged_();
     if (!formatting && onChanged_)
         onChanged_();
 }
@@ -496,6 +547,7 @@ void TextEdit::redo() {
     if (!trimText()) undo_.push_back(std::move(step));
     notifyCaret();
     scrollTo(caret_);
+    if (formatting && onFormattingChanged_) onFormattingChanged_();
     if (!formatting && onChanged_)
         onChanged_();
 }
@@ -808,7 +860,13 @@ std::unique_ptr<text::TextLayout> TextEdit::makeLayout(std::size_t line) const {
         const auto& range = it->range;
         const auto begin = range.from.line == line ? range.from.column : 0;
         const auto end = range.to.line == line ? range.to.column : lines_[line].size();
-        if (begin < end) spans.push_back({begin, end, it->style.font, it->style.size});
+        if (begin >= end) continue;
+        auto* font = it->style.font;
+        if (!font && it->style.face && context()) {
+            try { font = &context()->fonts.resolve(*it->style.face); }
+            catch (const std::exception&) {} // Missing external face: inherit the editor font.
+        }
+        spans.push_back({begin, end, font, it->style.size});
     }
     return std::make_unique<text::TextLayout>(lines_[line], text::TextStyle{fonts(), style().fontSize}, options, spans);
 }
