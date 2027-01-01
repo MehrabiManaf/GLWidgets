@@ -26,7 +26,8 @@ public:
         bool muted = false;                             // with no color: the theme's muted text color
         text::TextAlignment alignment = text::TextAlignment::Start;
         bool wrap = false;
-        bool elide = false;                             // one line cut with … to the width it gets (a tab's title)
+        bool elide = false;                             // show … when width (or wrapped height) runs out
+        std::size_t maxLines = 0;                       // zero allows all wrapped lines
     };
 
     explicit Label(Props props);
@@ -48,11 +49,15 @@ public:
     float letterSpacing() const { return letterSpacing_; }
     std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setWrap(bool wrap);
+    bool wrap() const { return wrap_; }
+    void setMaxLines(std::size_t lines);
+    std::size_t maxLines() const { return maxLines_; }
     // Multiplier of each visual line's natural height, including soft wraps.
     void setLineSpacing(float multiplier);
     float lineSpacing() const { return lineSpacing_; }
     void setElide(bool elide);
-    // Whether it shows its text cut (elide, and not wide enough), as it was last painted.
+    bool elide() const { return elide_; }
+    // Whether the last paint shortened the caption.
     bool elided() const { return elided_.has_value() && elidedWidth_ == content_.width; }
 
 protected:
@@ -70,8 +75,8 @@ protected:
 private:
     // The text laid out for `width` (unbounded: not wrapped), made again when what it depends on changed.
     const text::TextLayout* textLayout(float width);
-    // The longest start of its text that fits in `width` with …, laid out.
-    const text::TextLayout* elidedLayout(float width);
+    text::TextOptions layoutOptions(float maxWidth) const;
+    const text::TextLayout* elidedLayout(float width, std::size_t rows);
     void textChanged();
 
     LocalizedText text_;
@@ -85,10 +90,12 @@ private:
     bool wrap_ = false;
     float lineSpacing_ = 1;
     bool elide_ = false;
+    std::size_t maxLines_ = 0;
 
     std::optional<text::TextLayout> layout_;
     std::optional<text::TextLayout> elided_;
     float elidedWidth_ = -1;
+    std::size_t elidedRows_ = 0;
     float layoutWidth_ = -1;
     bool layoutRightToLeft_ = false;
     Rect content_;

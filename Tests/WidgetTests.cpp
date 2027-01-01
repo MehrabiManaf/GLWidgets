@@ -370,6 +370,13 @@ TEST(labelsMeasureTheirText) {
     CHECK(std::abs(wrapped.desiredSize().height - normal.height * 1.5f) < .01f);
     wrapped.setLineSpacing(0);
     CHECK(wrapped.lineSpacing() == 1.5f);
+    wrapped.setMaxLines(2);
+    paint::DrawList list;
+    root.paint(list);
+    CHECK(wrapped.elided() && wrapped.desiredSize().height < normal.height * 1.5f);
+    root.setSize({1200, 400});
+    root.paint(list);
+    CHECK(!wrapped.elided());
 }
 
 TEST(paintRecordsTheTree) {

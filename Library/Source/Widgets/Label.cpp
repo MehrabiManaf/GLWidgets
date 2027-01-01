@@ -6,6 +6,7 @@
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -20,7 +21,8 @@ Label::Label(Props props)
       muted_(props.muted),
       alignment_(props.alignment),
       wrap_(props.wrap),
-      elide_(props.elide) {
+      elide_(props.elide),
+      maxLines_(props.maxLines) {
     setHitTestVisible(false);
 }
 
@@ -89,16 +91,23 @@ void Label::setLineSpacing(float multiplier) {
 void Label::setWrap(bool wrap) {
     if (wrap != wrap_) {
         wrap_ = wrap;
-        layout_.reset();
-        invalidateLayout();
+        textChanged();
     }
 }
 
 void Label::setElide(bool elide) {
     if (elide != elide_) {
         elide_ = elide;
+        elided_.reset();
         invalidateLayout();
     }
+}
+
+void Label::setMaxLines(std::size_t lines) {
+    if (maxLines_ == lines) return;
+    maxLines_ = lines;
+    elided_.reset();
+    invalidateLayout();
 }
 
 void Label::onRootChanged() {
@@ -113,6 +122,18 @@ void Label::onLanguageChanged() {
     layout_.reset();
 }
 
+text::TextOptions Label::layoutOptions(float maxWidth) const {
+    text::TextOptions options;
+    options.maxWidth = maxWidth;
+    options.direction = direction_.value_or(text::TextDirection::Auto);
+    options.alignment = alignment_;
+    if (!direction_ && alignment_ == text::TextAlignment::Start)
+        options.alignment = rightToLeft() ? text::TextAlignment::Right : text::TextAlignment::Left;
+    else if (!direction_ && alignment_ == text::TextAlignment::End)
+        options.alignment = rightToLeft() ? text::TextAlignment::Left : text::TextAlignment::Right;
+    return options;
+}
+
 const text::TextLayout* Label::textLayout(float width) {
     const UiContext* ui = context();
     if (!ui)
@@ -121,14 +142,7 @@ const text::TextLayout* Label::textLayout(float width) {
     const float maxWidth = wrap_ ? width + 0.5f : unbounded;
     const bool rtl = rightToLeft();
     if (!layout_ || maxWidth != layoutWidth_ || rtl != layoutRightToLeft_) {
-        text::TextOptions options;
-        options.maxWidth = maxWidth;
-        options.direction = direction_.value_or(text::TextDirection::Auto);
-        options.alignment = alignment_;
-        if (!direction_ && alignment_ == text::TextAlignment::Start)
-            options.alignment = rtl ? text::TextAlignment::Right : text::TextAlignment::Left;
-        else if (!direction_ && alignment_ == text::TextAlignment::End)
-            options.alignment = rtl ? text::TextAlignment::Left : text::TextAlignment::Right;
+        const auto options = layoutOptions(maxWidth);
         const float size = fontSize_ > 0 ? fontSize_ : ui->theme.fontSize;
         layout_.emplace(ui->translator.resolve(text_), text::TextStyle{{&ui->defaultFont()}, size, lineSpacing_, letterSpacing_}, options);
         layoutWidth_ = maxWidth;
@@ -138,37 +152,39 @@ const text::TextLayout* Label::textLayout(float width) {
     return &*layout_;
 }
 
-const text::TextLayout* Label::elidedLayout(float width) {
-    const text::TextLayout* full = textLayout(unbounded);
-    if (!full)
-        return nullptr;
-    if (elided_ && elidedWidth_ == width)
+const text::TextLayout* Label::elidedLayout(float width, std::size_t rows) {
+    if (elided_ && elidedWidth_ == width && elidedRows_ == rows)
         return &*elided_;
-    // the starts that end between graphemes, the longest that fits with … (found by halves)
-    const std::string& text = full->text();
+    const auto& full = *layout_;
+    const auto& last = full.lines()[rows - 1];
+    auto options = layoutOptions(layoutWidth_);
+    if (rows == 1)
+        options.direction = last.rightToLeft ? text::TextDirection::RightToLeft : text::TextDirection::LeftToRight;
+    // Only search the last visible row, and never split a grapheme.
+    const std::string& text = full.text();
     std::vector<std::size_t> ends;
-    for (std::size_t at = full->nextOffset(0); at > 0 && at <= text.size(); at = full->nextOffset(at)) {
+    for (auto at = last.begin; at < last.end;) {
+        at = full.nextOffset(at);
         ends.push_back(at);
-        if (at == text.size())
-            break;
     }
     auto laidOut = [&](std::size_t end) {
         std::string start = text.substr(0, end);
-        while (!start.empty() && start.back() == ' ')
+        while (start.size() > last.begin && start.back() == ' ')
             start.pop_back();
-        const auto direction = full->lines().front().rightToLeft ? text::TextDirection::RightToLeft : text::TextDirection::LeftToRight;
-        return text::TextLayout(start + "\xE2\x80\xA6", full->style(), {.direction = direction});
+        return text::TextLayout(start + "\xE2\x80\xA6", full.style(), options);
     };
     std::size_t low = 0, high = ends.size();       // how many graphemes: `low` fit, `high` may not
     while (low < high) {
         const std::size_t middle = (low + high + 1) / 2;
-        if (laidOut(ends[middle - 1]).size().width <= width)
+        const auto candidate = laidOut(ends[middle - 1]);
+        if (candidate.lines().size() <= rows && candidate.size().width <= width + .5f)
             low = middle;
         else
             high = middle - 1;
     }
-    elided_.emplace(laidOut(low > 0 ? ends[low - 1] : 0));
+    elided_.emplace(laidOut(low > 0 ? ends[low - 1] : last.begin));
     elidedWidth_ = width;
+    elidedRows_ = rows;
     return &*elided_;
 }
 
@@ -176,9 +192,13 @@ Size Label::measureContent(Size available) {
     const text::TextLayout* layout = textLayout(available.width);
     if (!layout)
         return {};
-    // cut to the width it gets: it wants all of its text, and takes what there is
+    const auto lines = layout->lines();
+    if (wrap_ && maxLines_ && lines.size() > maxLines_) {
+        const auto& last = lines[maxLines_ - 1];
+        return {std::min(layout->size().width, available.width), last.top + last.height};
+    }
     if (elide_ && !wrap_)
-        return {std::min(layout->size().width, available.width), layout->size().height};
+        return {std::min(lines.front().width, available.width), lines.front().height};
     return layout->size();
 }
 
@@ -192,8 +212,18 @@ void Label::paint(PaintContext& context) {
     const text::TextLayout* layout = textLayout(content_.width);
     if (!layout)
         return;
-    if (elide_ && !wrap_ && layout->size().width > content_.width + 0.5f)
-        layout = elidedLayout(content_.width);
+    const auto lines = layout->lines();
+    std::size_t rows = lines.size();
+    if (wrap_ && (maxLines_ || elide_)) {
+        if (maxLines_) rows = std::min(rows, maxLines_);
+        const auto visible = std::partition_point(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(rows),
+            [&](const auto& line) { return line.top + line.height <= content_.height + .5f; });
+        rows = std::max<std::size_t>(1, static_cast<std::size_t>(visible - lines.begin()));
+    }
+    if (!wrap_ && elide_ && (lines.size() > 1 || layout->size().width > content_.width + .5f))
+        layout = elidedLayout(content_.width, 1);
+    else if (rows < lines.size())
+        layout = elidedLayout(content_.width, rows);
     else
         elided_.reset();
     const Size size = layout->size();

@@ -221,6 +221,44 @@ TEST(elidedPassiveLabelsOfferTheirFullTextWithoutTakingClicks) {
     CHECK(!label.elided() && host.open().empty());
 }
 
+TEST(wrappedButtonCaptionHonorsRowAndHeightLimitsWithoutTakingClicks) {
+    tests::FakeHost host;
+    UiRoot root(tests::testContext(), &host);
+    auto content = std::make_unique<Button>("یک سطر فارسی\nsecond line\nthird line");
+    auto& button = *content;
+    auto& label = button.label();
+    button.setAlignment(Alignment::Stretch, Alignment::Stretch);
+    label.setWrap(true);
+    label.setElide(true);
+    label.setMaxLines(2);
+    label.setLineSpacing(1.25f);
+    root.setContent(std::move(content));
+    root.setSize({360, 180});
+    paint::DrawList list;
+    root.paint(list);
+    const auto two = label.desiredSize().height;
+    CHECK(label.elided() && two > 0);
+    CHECK(root.widgetAt({50, 60}) == &button);
+    root.dispatch(platform::MouseMoved{1, {50, 60}});
+    tests::advance(501ms);
+    CHECK(host.open().size() == 1 && host.open().front()->tooltip);
+    label.setMaxLines(0);
+    root.paint(list);
+    CHECK(!label.elided() && label.desiredSize().height > two);
+    root.setSize({360, two});
+    root.paint(list);
+    CHECK(label.elided());
+    root.setSize({360, 180});
+    root.paint(list);
+    CHECK(!label.elided());
+    label.setWrap(false);
+    root.paint(list);
+    CHECK(label.elided() && label.desiredSize().height < two);
+    button.setText("ok");
+    root.paint(list);
+    CHECK(!label.elided());
+}
+
 TEST(aTooltipMayBeDestroyedBeforeItsOwnerOnShutdown) {
     tests::FakeHost host;
     UiRoot root(tests::testContext(), &host);
