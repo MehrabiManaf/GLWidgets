@@ -54,6 +54,41 @@ constexpr auto shift = platform::KeyModifiers::Shift;
 
 } // namespace
 
+TEST(lineSpacingKeepsScrolledTextAndWrappedHitTestingAligned) {
+    Edited e;
+    auto& edit = *e.edit;
+    edit.setLineNumbers(true);
+    std::string lines;
+    for (int i = 0; i < 120; ++i) lines += "sample\n";
+    edit.setText(lines);
+    e.root.layout();
+    edit.setVerticalOffset(40 * edit.lineHeight());
+    const auto top = edit.pointOf({40, 0});
+    const auto normal = edit.lineHeight();
+    edit.setLineSpacing(2);
+    e.root.layout();
+    CHECK(edit.lineHeight() >= 2 * normal - 1);
+    CHECK(edit.pointOf({40, 0}).y == top.y);
+    CHECK(edit.positionAt({top.x, top.y + 1.5f * edit.lineHeight()}) == (TextPosition{41, 0}));
+    CHECK(!edit.canUndo());
+
+    edit.setText("");
+    edit.setWrap(true);
+    edit.appendBlock("Big ", {.size = 32});
+    edit.appendBlock("several words on multiple rows\nnext");
+    edit.select({0, 1}, {0, 3});
+    e.root.setSize({170, 400});
+    e.root.layout();
+    const auto expanded = edit.pointOf({1, 0}).y - edit.pointOf({0, 0}).y;
+    edit.setLineSpacing(1);
+    e.root.layout();
+    const auto compact = edit.pointOf({1, 0}).y - edit.pointOf({0, 0}).y;
+    CHECK(compact > edit.lineHeight() * 2);
+    CHECK(std::abs(expanded - compact * 2) <= 1);
+    CHECK(edit.text(edit.selection()) == "ig");
+    CHECK(edit.positionAt(edit.pointOf({0, 20})) == (TextPosition{0, 20}));
+}
+
 TEST(inlineBlocksReflowAndKeepFormattingAcrossEdits) {
     Edited e;
     const TextBlockStyle emphasis{.foreground = Color{1, 0, 0}, .background = Color{0, 1, 0, .5f},

@@ -819,7 +819,7 @@ void TextEdit::measureLine() {
     if (!context())
         return;
     // a line's height and a digit's width, from the fonts
-    const text::TextLayout sample("0", text::TextStyle{fonts(), style().fontSize});
+    const text::TextLayout sample("0", text::TextStyle{fonts(), style().fontSize, lineSpacing_});
     if (!sample.lines().empty()) {
         lineHeight_ = std::ceil(sample.lines()[0].height);
         baseline_ = sample.lines()[0].baseline;
@@ -872,6 +872,23 @@ void TextEdit::setTextDirection(std::optional<text::TextDirection> direction) {
     invalidatePaint();
 }
 
+void TextEdit::setLineSpacing(float multiplier) {
+    if (!std::isfinite(multiplier) || multiplier <= 0 || multiplier == lineSpacing_) return;
+    // Keep the same paragraph at the top even when it contains several font sizes.
+    const auto first = lineAt(offsetY_);
+    const double height = lineTop(first + 1) - lineTop(first);
+    const double fraction = height > 0 ? (offsetY_ - lineTop(first)) / height : 0;
+    lineSpacing_ = multiplier;
+    measureLine();
+    cache_.clear();
+    tops_.clear();
+    reflow();
+    smoothY_.stop();
+    offsetY_ = lineTop(first) + fraction * (lineTop(first + 1) - lineTop(first));
+    invalidateLayout();
+    invalidatePaint();
+}
+
 void TextEdit::setWrap(bool wrap) {
     if (wrap == wrap_) return;
     wrap_ = wrap;
@@ -901,7 +918,7 @@ std::unique_ptr<text::TextLayout> TextEdit::makeLayout(std::size_t line) const {
         }
         spans.push_back({begin, end, font, it->style.size});
     }
-    return std::make_unique<text::TextLayout>(lines_[line], text::TextStyle{fonts(), style().fontSize}, options, spans);
+    return std::make_unique<text::TextLayout>(lines_[line], text::TextStyle{fonts(), style().fontSize, lineSpacing_}, options, spans);
 }
 
 // Plain logs keep the constant-height path. Variable height documents keep
@@ -1289,7 +1306,7 @@ void TextEdit::paint(PaintContext& context) {
         p.pushClip({area_.x, area_.y, text_.x - area_.x, area_.height});
         for (std::size_t line = first; line < last; ++line) {
             const float y = documentY + static_cast<float>(lineTop(line) - offsetY_);
-            const text::TextLayout number(std::to_string(line + 1), text::TextStyle{numberFonts, s.fontSize});
+            const text::TextLayout number(std::to_string(line + 1), text::TextStyle{numberFonts, s.fontSize, lineSpacing_});
             const float x = text_.x - gutterPad - number.size().width;
             context.drawText(number, {x, y}, line == caret_.line ? s.currentLineNumber : s.lineNumber);
         }

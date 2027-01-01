@@ -363,6 +363,13 @@ TEST(labelsMeasureTheirText) {
     CHECK(line.desiredSize().width > 10 && line.desiredSize().height > 10);
     CHECK(wrapped.desiredSize().height > 2 * line.desiredSize().height);   // several lines in 120 dips
     CHECK(wrapped.desiredSize().width <= 120.01f);
+    const auto normal = wrapped.desiredSize();
+    wrapped.setLineSpacing(1.5f);
+    root.layout();
+    CHECK(wrapped.desiredSize().width == normal.width);
+    CHECK(std::abs(wrapped.desiredSize().height - normal.height * 1.5f) < .01f);
+    wrapped.setLineSpacing(0);
+    CHECK(wrapped.lineSpacing() == 1.5f);
 }
 
 TEST(paintRecordsTheTree) {

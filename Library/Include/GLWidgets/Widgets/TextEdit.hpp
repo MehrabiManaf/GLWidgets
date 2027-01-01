@@ -109,6 +109,9 @@ public:
     void setOnFormattingChanged(std::function<void()> handler) { onFormattingChanged_ = std::move(handler); }
     TextBlockStyle blockStyleAt(TextPosition position) const;
     void setWrap(bool wrap);
+    // Multiplier of each visual line's natural height, including soft wraps.
+    void setLineSpacing(float multiplier);
+    float lineSpacing() const { return lineSpacing_; }
     bool wrap() const { return wrap_; }
     void setTextAlignment(text::TextAlignment alignment);
     text::TextAlignment textAlignment() const { return alignment_; }
@@ -304,6 +307,7 @@ private:
     std::function<void(TextPosition)> onCaretChanged_;
     std::vector<Block> blocks_;
     bool wrap_ = false;
+    float lineSpacing_ = 1;
     float wrapWidth_ = 0;
     text::TextAlignment alignment_ = text::TextAlignment::Start;
     std::optional<text::TextDirection> direction_;

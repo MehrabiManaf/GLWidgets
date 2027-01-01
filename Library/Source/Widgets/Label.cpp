@@ -6,6 +6,7 @@
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
 
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,6 +74,12 @@ void Label::setTextDirection(std::optional<text::TextDirection> direction) {
     textChanged();
 }
 
+void Label::setLineSpacing(float multiplier) {
+    if (!std::isfinite(multiplier) || multiplier <= 0 || multiplier == lineSpacing_) return;
+    lineSpacing_ = multiplier;
+    textChanged();
+}
+
 void Label::setWrap(bool wrap) {
     if (wrap != wrap_) {
         wrap_ = wrap;
@@ -117,7 +124,7 @@ const text::TextLayout* Label::textLayout(float width) {
         else if (!direction_ && alignment_ == text::TextAlignment::End)
             options.alignment = rtl ? text::TextAlignment::Left : text::TextAlignment::Right;
         const float size = fontSize_ > 0 ? fontSize_ : ui->theme.fontSize;
-        layout_.emplace(ui->translator.resolve(text_), text::TextStyle{{&ui->defaultFont()}, size}, options);
+        layout_.emplace(ui->translator.resolve(text_), text::TextStyle{{&ui->defaultFont()}, size, lineSpacing_}, options);
         layoutWidth_ = maxWidth;
         layoutRightToLeft_ = rtl;
         elided_.reset();

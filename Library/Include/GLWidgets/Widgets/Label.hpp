@@ -46,6 +46,9 @@ public:
     void setTextDirection(std::optional<text::TextDirection> direction);
     std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setWrap(bool wrap);
+    // Multiplier of each visual line's natural height, including soft wraps.
+    void setLineSpacing(float multiplier);
+    float lineSpacing() const { return lineSpacing_; }
     void setElide(bool elide);
     // Whether it shows its text cut (elide, and not wide enough), as it was last painted.
     bool elided() const { return elided_.has_value() && elidedWidth_ == content_.width; }
@@ -77,6 +80,7 @@ private:
     std::optional<text::TextDirection> direction_;
     text::VerticalAlignment vertical_ = text::VerticalAlignment::Center;
     bool wrap_ = false;
+    float lineSpacing_ = 1;
     bool elide_ = false;
 
     std::optional<text::TextLayout> layout_;
