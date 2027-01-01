@@ -327,7 +327,7 @@ std::string SdlPlatform::clipboardText() const {
 }
 
 void SdlPlatform::setClipboardText(std::string_view text) {
-    SDL_SetClipboardText(std::string(text).c_str());
+    ownsClipboard_ = SDL_SetClipboardText(std::string(text).c_str()) && watching_ && !text.empty();
 }
 
 namespace {
@@ -396,7 +396,9 @@ bool SDLCALL SdlPlatform::watch(void* data, SDL_Event* event) {
     // SDL sends an exposure from inside the modal loops of resizing and moving: drawn right there; and the moves, as
     // they go (from inside the loop of moving too)
     try {
-        if (event->type == SDL_EVENT_WINDOW_EXPOSED && self->exposeHandler_)
+        if (event->type == SDL_EVENT_CLIPBOARD_UPDATE)
+            self->ownsClipboard_ = false;
+        else if (event->type == SDL_EVENT_WINDOW_EXPOSED && self->exposeHandler_)
             self->exposeHandler_(event->window.windowID);
         else if (event->type == SDL_EVENT_WINDOW_MOVED && self->moveHandler_)
             self->moveHandler_(event->window.windowID);

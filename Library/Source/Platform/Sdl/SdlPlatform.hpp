@@ -9,6 +9,7 @@
 #include <SDL3/SDL_mouse.h>
 
 #include <array>
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <string>
@@ -50,6 +51,7 @@ public:
     bool savePng(const std::string& path, PixelSize size, std::span<const std::uint32_t> pixels, std::string* error) override;
     std::string clipboardText() const override;
     void setClipboardText(std::string_view text) override;
+    bool ownsClipboardText() const override { return ownsClipboard_; }
     std::optional<bool> systemDark() const override;
     void showFileDialog(const FileDialogRequest& request, std::function<void(FileDialogResult)> done) override;
     std::string preferencesFolder(std::string_view organization, std::string_view application) const override;
@@ -73,6 +75,7 @@ private:
     // Wayland's repeats are SDL's own), and the text it types: dropped
     mutable bool lateRepeat_ = false;
     bool watching_ = false;
+    std::atomic<bool> ownsClipboard_{false};
     bool waylandNeedsAlpha_ = false;
     std::array<SDL_Cursor*, cursorCount> cursors_{};       // made the first time they are shown
     Cursor cursor_ = Cursor::Arrow;

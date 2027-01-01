@@ -13,6 +13,13 @@
 
 namespace glw {
 
+struct TextClipboard {
+    std::string text;
+    const text::FontLibrary* fonts;
+    TextPosition origin;
+    std::vector<TextEdit::Block> blocks;
+};
+
 namespace {
 
 constexpr float gutterPad = 12;         // on each side of the line numbers
@@ -348,14 +355,24 @@ void TextEdit::record(Step step) {
     undo_.push_back(std::move(step));
 }
 
-void TextEdit::edit(const TextRange& range, std::string_view text, bool typing) {
+void TextEdit::edit(const TextRange& range, std::string_view text, bool typing, const TextClipboard* clip) {
     const TextPosition from = clamped(std::min(range.from, range.to)), to = clamped(std::max(range.from, range.to));
     std::string inserted = normalized(text);
     if (from == to && inserted.empty())
         return;
     Step step{.edits = {{from, this->text({from, to}), std::move(inserted)}}, .anchorBefore = anchor_, .caretBefore = caret_, .typing = typing};
     auto& change = step.edits.front();
-    if (!blocks_.empty() && !change.inserted.empty()) {
+    if (clip && clip->text == change.inserted) {
+        // Only the first line shares the insertion column. Gaps retain the destination's default style.
+        const auto place = [&](TextPosition p) {
+            if (p.line == clip->origin.line) p.column = from.column + (p.column - clip->origin.column);
+            p.line = from.line + (p.line - clip->origin.line);
+            return p;
+        };
+        change.insertedStyles.reserve(clip->blocks.size());
+        for (const auto& block : clip->blocks)
+            change.insertedStyles.push_back({{place(block.range.from), place(block.range.to)}, block.style});
+    } else if (!blocks_.empty() && !change.inserted.empty()) {
         const auto format = blockStyleAt(from);
         if (format != TextBlockStyle{}) {
             change.insertedStyles.push_back({{from, endOf(from, change.inserted)}, format});
@@ -514,8 +531,25 @@ void TextEdit::selectAll() {
 
 void TextEdit::copy() {
     UiHost* host = root() ? root()->host() : nullptr;
-    if (host && hasSelection())
-        host->setClipboardText(text(selection()));
+    if (!host || !hasSelection()) return;
+    const auto range = selection();
+    auto it = std::lower_bound(blocks_.begin(), blocks_.end(), range.from,
+        [](const Block& b, TextPosition p) { return b.range.to <= p; });
+    if (it == blocks_.end() || it->range.from >= range.to) {
+        host->setClipboardText(text(range));
+        return;
+    }
+    auto clip = std::make_shared<TextClipboard>();
+    clip->text = text(range);
+    clip->fonts = &root()->context().fonts;
+    clip->origin = range.from;
+    for (; it != blocks_.end() && it->range.from < range.to; ++it) {
+        auto style = it->style;
+        if (style.font && &style.font->library() != clip->fonts) style.font = nullptr;
+        clip->blocks.push_back({{std::max(range.from, it->range.from), std::min(range.to, it->range.to)}, style});
+    }
+    host->setClipboardText(clip->text);
+    host->setClipboardStyles(std::move(clip));
 }
 
 void TextEdit::cut() {
@@ -526,8 +560,11 @@ void TextEdit::cut() {
 
 void TextEdit::paste() {
     UiHost* host = root() ? root()->host() : nullptr;
-    if (host && !readOnly_)
-        typed(host->clipboardText());
+    if (!host || readOnly_) return;
+    const auto value = host->clipboardText();
+    if (value.empty()) return;
+    const auto clip = host->clipboardStyles();
+    edit(selection(), value, false, clip && clip->fonts == &root()->context().fonts ? clip.get() : nullptr);
 }
 
 void TextEdit::moveTo(TextPosition p, bool extend, bool keepColumn) {

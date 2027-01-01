@@ -42,6 +42,8 @@ class TextLayout;
 
 namespace glw {
 
+struct TextClipboard;
+
 // A place in a text: a line and a byte offset in it.
 struct TextPosition {
     std::size_t line = 0;
@@ -126,7 +128,7 @@ public:
     // The caret at `caret`, the selection from `anchor` (the caret's place: none), scrolled to it.
     void select(TextPosition anchor, TextPosition caret);
     void selectAll();
-    // The selection to the clipboard (cut: and out of the text, unless read only); the clipboard's text over it.
+    // TextEdits in the same application also exchange inline styles. The system clipboard stays plain text.
     void cut();
     // Its menu (the right button): Cut, Copy, Paste (Copy alone, read only), Select All. `handler` may change its items
     // before it shows - their icons, items of its own (a log's Clear).
@@ -220,6 +222,7 @@ private:
         struct Decoration { Rect rect; Color color; };
         std::vector<Decoration> backgrounds, marks;
     };
+    friend struct TextClipboard;
     struct Block { TextRange range; TextBlockStyle style; };
     // An edit, as undo does it again: `inserted` put at `at` where `removed` was.
     struct Edit {
@@ -244,7 +247,7 @@ private:
     void changed(std::size_t line, std::ptrdiff_t linesAdded);
     bool trimText();
     void record(Step step);
-    void edit(const TextRange& range, std::string_view text, bool typing);
+    void edit(const TextRange& range, std::string_view text, bool typing, const TextClipboard* clip = nullptr);
     void typed(std::string_view text);
 
     const Laid& laid(std::size_t line);

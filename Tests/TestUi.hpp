@@ -62,6 +62,7 @@ struct FakeHost : UiHost {
     bool textInput = false;
     Rect inputArea;
     std::string clipboard;
+    std::shared_ptr<const TextClipboard> styles;
     platform::Cursor cursor = platform::Cursor::Arrow;
 
     platform::WindowState windowState() const override { return state; }
@@ -76,7 +77,9 @@ struct FakeHost : UiHost {
     void stopTextInput() override { textInput = false; }
     void setTextInputArea(const Rect& area) override { inputArea = area; }
     std::string clipboardText() const override { return clipboard; }
-    void setClipboardText(const std::string& text) override { clipboard = text; }
+    void setClipboardText(const std::string& text) override { clipboard = text; styles.reset(); }
+    void setClipboardStyles(std::shared_ptr<const TextClipboard> value) override { styles = std::move(value); }
+    std::shared_ptr<const TextClipboard> clipboardStyles() const override { return styles; }
     void setCursor(platform::Cursor shape) override { cursor = shape; }
     UiRoot* openPopup(PopupRequest request) override;
 

@@ -90,6 +90,74 @@ TEST(inlineBlocksReflowAndKeepFormattingAcrossEdits) {
     CHECK(edit.blockStyleAt({0, 1}) == TextBlockStyle{});
 }
 
+TEST(clipboardKeepsClippedBlocksAcrossEditorsAndUndo) {
+    const TextBlockStyle first{.foreground = Color{1, 0, 0}, .background = Color{0, 1, 0, .5f},
+                               .font = &tests::testContext().fonts.defaultFont(), .size = 24, .underline = true};
+    const TextBlockStyle last{.size = 18, .strikeout = true};
+    Edited target;
+    {
+        Edited source("skip\n");
+        source.edit->appendBlock("aسلام\nb", first);
+        source.edit->appendBlock(" - ");
+        source.edit->appendBlock("123", last);
+        source.edit->select({2, 6}, {1, 1});
+        source.key(platform::Key::X, shortcut);
+        CHECK(source.host.clipboard == "سلام\nb - 12");
+        CHECK(source.edit->text() == "skip\na3");
+        CHECK(source.edit->blockStyleAt({1, 1}) == last);
+        source.edit->undo();
+        CHECK(source.edit->text() == "skip\naسلام\nb - 123");
+        CHECK(source.edit->blockStyleAt({2, 0}) == first);
+        // Share the clipboard with another window, then destroy the source.
+        target.host.clipboard = source.host.clipboard;
+        target.host.styles = source.host.styles;
+    }
+    auto& edit = *target.edit;
+    const TextBlockStyle old{.size = 30};
+    edit.appendBlock(">>old!", old);
+    edit.select({0, 2}, {0, 5});
+    int changed = 0;
+    edit.setOnChanged([&] { ++changed; });
+    target.key(platform::Key::V, shortcut);
+    CHECK(changed == 1 && edit.text() == ">>سلام\nb - 12!");
+    CHECK(edit.blockStyleAt({0, 1}) == old && edit.blockStyleAt({0, 2}) == first);
+    CHECK(edit.blockStyleAt({1, 0}) == first && edit.blockStyleAt({1, 1}) == TextBlockStyle{});
+    CHECK(edit.blockStyleAt({1, 4}) == last && edit.blockStyleAt({1, 6}) == old);
+    edit.undo();
+    CHECK(edit.text() == ">>old!" && edit.blockStyleAt({0, 3}) == old);
+    CHECK(edit.text(edit.selection()) == "old");
+    edit.redo();
+    CHECK(edit.text() == ">>سلام\nb - 12!" && edit.blockStyleAt({1, 5}) == last);
+}
+
+TEST(clipboardUsesOnlyStylesOfTheCurrentCopy) {
+    Edited e;
+    const TextBlockStyle style{.underline = true};
+    auto& edit = *e.edit;
+    edit.appendBlock("a\nb", style);
+    edit.selectAll();
+    edit.setReadOnly(true);
+    edit.copy();
+    edit.paste();
+    CHECK(edit.hasSelection() && edit.text() == "a\nb");
+    edit.setReadOnly(false);
+    edit.setText("");
+    e.host.clipboard = "a\r\nb";
+    edit.paste();
+    CHECK(edit.blockStyleAt({1, 0}) == style);
+    e.host.clipboard = "different";
+    edit.paste();
+    CHECK(edit.blockStyleAt({1, 1}) == TextBlockStyle{});
+    e.host.setClipboardText("a\nb");
+    edit.setText("");
+    edit.paste();
+    CHECK(edit.text() == "a\nb" && edit.blockStyleAt({0, 0}) == TextBlockStyle{});
+    edit.selectAll();
+    e.host.setClipboardText("");
+    edit.paste();
+    CHECK(edit.text() == "a\nb" && edit.hasSelection());
+}
+
 TEST(textIsTypedAndUndoneByWhatWasTypedTogether) {
     Edited e("ab\ncd");
     CHECK(e.edit->lineCount() == 2 && e.edit->line(1) == "cd");

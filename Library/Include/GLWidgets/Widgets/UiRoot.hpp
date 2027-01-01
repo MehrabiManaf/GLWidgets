@@ -33,6 +33,7 @@ class Action;
 class DockingHost;
 class IconAtlas;
 class ImageStore;
+struct TextClipboard;
 
 // What every root of an application shares.
 struct UiContext {
@@ -96,6 +97,10 @@ public:
     virtual void setTextInputArea(const Rect& area) = 0;
     virtual std::string clipboardText() const = 0;
     virtual void setClipboardText(const std::string& text) = 0;
+    // Optional companion to the system text, shared by windows using the same font library.
+    // Discard on any clipboard change, including another copy of the same text.
+    virtual void setClipboardStyles(std::shared_ptr<const TextClipboard>) {}
+    virtual std::shared_ptr<const TextClipboard> clipboardStyles() const { return {}; }
     // Opens a popup and gives its root, which the host keeps until it closes: by its own host's closeWindow, a click
     // outside it (in a window of the application: that click does nothing else), the application losing the focus, or
     // its window closing. Its widgets are told by onWindowClosing. A popup's host opens popups of its own (a submenu): they

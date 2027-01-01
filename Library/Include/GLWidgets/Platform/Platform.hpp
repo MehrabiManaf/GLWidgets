@@ -112,6 +112,8 @@ public:
     // The text of the system's clipboard (UTF-8; empty when it holds none).
     virtual std::string clipboardText() const = 0;
     virtual void setClipboardText(std::string_view text) = 0;
+    // Whether the last successful write is still current, even if another copy has identical text.
+    virtual bool ownsClipboardText() const { return false; }
 
 protected:
     Platform() = default;

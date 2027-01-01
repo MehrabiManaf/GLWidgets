@@ -101,6 +101,7 @@ struct Application::Impl final : DockingHost {
     std::unique_ptr<paint::Renderer> renderer;
     paint::TextureId compositionTexture = paint::whiteTexture;
     std::unique_ptr<text::FontLibrary> fonts;
+    std::shared_ptr<const TextClipboard> clipboardStyles;
     std::unique_ptr<text::GlyphAtlas> atlas;
     std::unique_ptr<IconAtlas> icons;
     std::unique_ptr<ImageStore> images;
@@ -1228,7 +1229,19 @@ std::string Window::clipboardText() const {
 }
 
 void Window::setClipboardText(const std::string& text) {
+    app_.impl_->clipboardStyles.reset();
     app_.impl_->platform->setClipboardText(text);
+}
+
+void Window::setClipboardStyles(std::shared_ptr<const TextClipboard> styles) {
+    if (app_.impl_->platform->ownsClipboardText())
+        app_.impl_->clipboardStyles = std::move(styles);
+}
+
+std::shared_ptr<const TextClipboard> Window::clipboardStyles() const {
+    if (!app_.impl_->platform->ownsClipboardText())
+        app_.impl_->clipboardStyles.reset();
+    return app_.impl_->clipboardStyles;
 }
 
 void Window::setCursor(platform::Cursor cursor) {

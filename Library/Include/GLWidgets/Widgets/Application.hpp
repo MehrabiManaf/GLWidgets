@@ -88,6 +88,8 @@ public:
     void setTextInputArea(const Rect& area) override;
     std::string clipboardText() const override;
     void setClipboardText(const std::string& text) override;
+    void setClipboardStyles(std::shared_ptr<const TextClipboard> styles) override;
+    std::shared_ptr<const TextClipboard> clipboardStyles() const override;
     void setCursor(platform::Cursor cursor) override;
     UiRoot* openPopup(PopupRequest request) override;
 
