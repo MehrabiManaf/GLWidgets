@@ -35,6 +35,8 @@ struct FontSpec {
     bool bold = false, italic = false, underline = false, strikeout = false;
     std::string file;
     int face = 0;
+    // Optional immutable TTF/OTF/TTC bytes. When present, file is only a display name.
+    std::shared_ptr<const std::string> data;
     friend bool operator==(const FontSpec&, const FontSpec&) = default;
 };
 

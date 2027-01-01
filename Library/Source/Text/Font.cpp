@@ -77,6 +77,8 @@ struct FontLibrary::Impl {
     bool systemFallback = true;
     std::unordered_map<char32_t, const Font*> fallbacks;            // each character looked for: its font, or none
     std::map<std::pair<std::string, int>, const Font*> files;
+    // Views refer to the font's own immutable storage, never the caller's buffer.
+    std::map<std::pair<std::string_view, int>, const Font*> embedded;
     std::map<std::pair<std::string, int>, const Font*> systemFiles; // the system's fonts loaded: by file and face
 };
 
@@ -133,13 +135,23 @@ const Font& FontLibrary::fileFont(const std::string& path, int face) const {
 }
 
 const Font& FontLibrary::resolve(const FontSpec& spec) const {
-    const auto& base = spec.file.empty() ? defaultFont() : fileFont(spec.file, spec.face);
+    const auto load = [&]() -> const Font& {
+        if (!spec.data) return spec.file.empty() ? defaultFont() : fileFont(spec.file, spec.face);
+        const auto key = std::pair(std::string_view(*spec.data), spec.face);
+        if (const auto it = impl_->embedded.find(key); it != impl_->embedded.end()) return *it->second;
+        const auto& font = const_cast<FontLibrary*>(this)->addFont(std::as_bytes(std::span(*spec.data)), spec.face);
+        const auto& bytes = font.impl().data;
+        const std::string_view stored(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        impl_->embedded.emplace(std::pair(stored, spec.face), &font);
+        return font;
+    };
+    const auto& base = load();
     const unsigned flags = unsigned(spec.bold) | (spec.italic << 1) | (spec.underline << 2) | (spec.strikeout << 3);
     if (!flags) return base;
     const auto key = std::pair(&base, flags);
     if (const auto found = impl_->variants.find(key); found != impl_->variants.end()) return *found->second;
     // Atlas entries are keyed by Font identity. Keep styled outlines separate from the original face.
-    const auto& font = const_cast<FontLibrary*>(this)->addFont(base.impl().data, spec.file.empty() ? 0 : spec.face);
+    const auto& font = const_cast<FontLibrary*>(this)->addFont(base.impl().data, spec.data || !spec.file.empty() ? spec.face : 0);
     auto& data = font.impl();
     data.bold = spec.bold;
     data.italic = spec.italic;

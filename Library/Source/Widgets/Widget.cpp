@@ -155,7 +155,7 @@ void Widget::updateContext(bool rootChanged) {
             local.emplace(*ui_);
             themeOverride_->apply(local->theme);
             const auto& spec = themeOverride_->font;
-            if (spec.bold || spec.italic || spec.underline || spec.strikeout || !spec.file.empty()) {
+            if (spec.bold || spec.italic || spec.underline || spec.strikeout || spec.data || !spec.file.empty()) {
                 try { local->fontOverride = &local->fonts.resolve(spec); }
                 catch (const Error&) { local->fontOverride = &local->fonts.defaultFont(); }
             }
