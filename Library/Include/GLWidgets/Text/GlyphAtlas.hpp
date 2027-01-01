@@ -41,6 +41,7 @@ public:
     // `fieldTexture`, `fieldSize`: the distance fields' (none: no fields, zoomed text as bitmaps).
     explicit GlyphAtlas(paint::TextureId texture, int size = 2048, paint::TextureId fieldTexture = 0, int fieldSize = 1024);
     ~GlyphAtlas();
+    void releaseDeviceResources();
     GlyphAtlas(const GlyphAtlas&) = delete;
     GlyphAtlas& operator=(const GlyphAtlas&) = delete;
 

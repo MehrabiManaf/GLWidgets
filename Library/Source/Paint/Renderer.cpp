@@ -97,6 +97,12 @@ Renderer::Renderer(rhi::Device& device) : device_(device) {
 
 Renderer::~Renderer() = default;
 
+void Renderer::restoreTextureSlots(const Renderer& previous) {
+    nextTexture_ = previous.nextTexture_;
+    for (const auto& [id, bound] : previous.textures_)
+        textures_.emplace(id, Bound{nullptr, bound.filter});
+}
+
 TextureId Renderer::addTexture(const rhi::Texture* texture, rhi::Filter filter) {
     const TextureId id = nextTexture_++;
     textures_.emplace(id, Bound{texture, filter});

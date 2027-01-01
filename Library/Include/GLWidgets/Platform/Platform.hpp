@@ -117,7 +117,9 @@ protected:
     Platform() = default;
 };
 
+#ifndef GLW_EXTERNAL_HOST_ONLY
 // The platform of this system. Throws Error when it cannot start (no display...) or when there is a platform already.
 GLW_EXPORT std::unique_ptr<Platform> createPlatform();
+#endif
 
 } // namespace glw::platform

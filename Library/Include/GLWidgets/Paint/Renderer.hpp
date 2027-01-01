@@ -48,6 +48,8 @@ public:
     // Throws Error when the device's GPU API has no code of the painter's shader (Tools/CompileShaders.py).
     explicit Renderer(rhi::Device& device);
     ~Renderer();
+    // Restore stable texture ids and sampling modes on a fresh device, never pointers into the old one.
+    void restoreTextureSlots(const Renderer& previous);
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 

@@ -204,6 +204,11 @@ GlyphAtlas::GlyphAtlas(paint::TextureId texture, int size, paint::TextureId fiel
 
 GlyphAtlas::~GlyphAtlas() = default;
 
+void GlyphAtlas::releaseDeviceResources() {
+    impl_->coverage.gpu.reset();
+    impl_->fields.gpu.reset();
+}
+
 const GlyphAtlas::Glyph& GlyphAtlas::glyph(const Font& font, std::uint32_t glyph, float pixelSize, int subpixel) {
     Impl& d = *impl_;
     Page& page = d.coverage;

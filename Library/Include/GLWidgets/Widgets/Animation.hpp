@@ -44,7 +44,7 @@ public:
 
     TimePoint now() const;
     // Runs what was posted, fires the timers that are due and steps the animations that run, to now().
-    void tick();
+    void tick(const std::function<void()>& commit = {});
     // From any thread: `fn` runs on the thread of the user interface, at the start of the next tick, in the order posted (what
     // a worker found, shown). It wakes the loop that sleeps in its events (setWakeUp). A function must not be posted to a
     // scheduler that is gone: what posts from a thread stops before the application ends.

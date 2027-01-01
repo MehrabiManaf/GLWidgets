@@ -3,6 +3,7 @@
 #include <GLWidgets/Widgets/Application.hpp>
 
 #include <GLWidgets/Core/Assert.hpp>
+#include <GLWidgets/Core/Error.hpp>
 #include <GLWidgets/Paint/Painter.hpp>
 #include <GLWidgets/Text/Font.hpp>
 #include <GLWidgets/Text/GlyphAtlas.hpp>
@@ -142,7 +143,45 @@ struct Application::Impl final : DockingHost {
     bool toldQuitting = false;
     bool inFrame = false;
 
-    explicit Impl(Application& app) : app(app) {}
+    struct Active {
+        bool& flag;
+        explicit Active(bool& value) : flag(value) { flag = true; }
+        ~Active() { flag = false; }
+    };
+    bool running = false;
+    bool pumping = false;
+    bool suspended = false;
+    bool hosted = false;
+    std::function<std::unique_ptr<rhi::Device>(platform::Platform&)> factory;
+    std::function<void()> wake;
+    std::function<void()> commit;
+
+    Impl(Application& app, std::function<TimePoint()> clock) : app(app), scheduler(std::move(clock)) {}
+
+    std::unique_ptr<rhi::Device> makeDevice() {
+        auto result = factory(*platform);
+        if (!result)
+            throw Error("The device factory returned no device");
+        return result;
+    }
+
+    static std::unique_ptr<rhi::Surface> makeSurface(rhi::Device& device, platform::Window& window) {
+        auto result = device.createSurface(window);
+        if (!result)
+            throw Error("The device returned no surface");
+        return result;
+    }
+
+    std::vector<Window*> allWindows() const {
+        std::vector<Window*> result;
+        for (const auto& window : opened)
+            result.push_back(window.get());
+        for (const auto& window : popups)
+            result.push_back(window.get());
+        if (preview)
+            result.push_back(preview.get());
+        return result;
+    }
 
     // Windows with a fixed theme keep their own context.
     void applyTheme(const Theme& theme) {
@@ -424,7 +463,7 @@ struct Application::Impl final : DockingHost {
     // Lays out, paints and presents `which`. False when one had no image to draw into (Vulkan remakes its swap chain after a
     // window is shown or resized): it stays to be drawn.
     bool draw(const std::vector<Window*>& which) {
-        inFrame = true;
+        Active drawing(inFrame);
         for (Window* w : which) {
             w->root_.paint(w->list_);       // paint fills the glyph atlas: before the atlas goes to the GPU
             w->keepLeast();                 // (laid out by then)
@@ -532,6 +571,18 @@ struct Application::Impl final : DockingHost {
         }
     }
 
+    void dispatchFrame() {
+        platform::Event event;
+        while (!quitting && platform->pollEvent(event))
+            handle(event);
+        systemMoveEnds();
+        checkFocus();
+        // the timers due and the animations' steps: what they change is drawn in this frame
+        scheduler.tick(commit);
+        quittingSoon();
+        closeWindows();
+    }
+
     void waitForSurfaces() {
         for (const auto& w : opened) {
             if (!w->closing_ && w->window_->visible() && w->windowState() != platform::WindowState::Minimized)
@@ -629,6 +680,8 @@ struct Application::Impl final : DockingHost {
         window->root_.setSize(window->window_->size());
         window->root_.setScale(window->window_->scale());
         window->root_.invalidatePaint();
+        if (hosted || pumping || suspended)
+            return;
         draw({window});
         // shown before the system goes on resizing: the window and what is drawn in it keep the same size
         device->waitIdle();
@@ -665,7 +718,7 @@ struct Application::Impl final : DockingHost {
         if (MajorTabStrip* strip = stripOf(*w->root_.content()))
             strip->systemMoved();
         // drawn now, from inside the system's loop too: the strip it would go to shows where
-        if (!inFrame) {
+        if (!inFrame && !hosted && !pumping && !suspended) {
             const std::vector<Window*> which = windowsToDraw(false);
             if (!which.empty())
                 draw(which);
@@ -876,9 +929,12 @@ Window::Window(Application& app, const WindowOptions& options, std::unique_ptr<W
                                            .position = options.position,
                                            .tool = owner != nullptr,
                                            .overlay = overlay});
+    if (!window_)
+        throw Error("The platform returned no window");
     if (owner)
         window_->setParent(owner->window_.get());
-    surface_ = impl.device->createSurface(*window_);
+    if (!impl.suspended)
+        surface_ = impl.makeSurface(*impl.device, *window_);
     root_.setLayoutDirection(impl.layoutDirection());
     if (options.customChrome && !overlay) {
         auto frame = std::make_unique<WindowFrame>(std::move(content), resizable_);
@@ -925,7 +981,10 @@ Window::Window(Application& app, PopupRequest request, Window& parent)
                                            .position = at,
                                            .popupOf = parent.window_.get(),
                                            .tooltip = request.tooltip});
-    surface_ = impl.device->createSurface(*window_);
+    if (!window_)
+        throw Error("The platform returned no window");
+    if (!impl.suspended)
+        surface_ = impl.makeSurface(*impl.device, *window_);
     root_.setSize(window_->size());
     root_.setScale(window_->scale());
     roundCorners();
@@ -1237,21 +1296,37 @@ void Window::setCursor(platform::Cursor cursor) {
 
 // ---- application ----
 
-Application::Application() : impl_(std::make_unique<Impl>(*this)) {
-    Impl& d = *impl_;
-    d.platform = platform::createPlatform();
-    d.scheduler.setWakeUp([&d] { d.platform->wakeUp(); });
+#ifndef GLW_EXTERNAL_HOST_ONLY
+Application::Application() : Application(ApplicationHost{platform::createPlatform(), [](platform::Platform& platform) {
 #ifdef NDEBUG
-    d.device = rhi::createDevice(*d.platform);
+    return rhi::createDevice(platform);
 #else
-    d.device = rhi::createDevice(*d.platform, {.debug = true});
+    return rhi::createDevice(platform, {.debug = true});
 #endif
+}, {}, {}, {}}) {
+    impl_->hosted = false;
+}
+#endif
+
+Application::Application(ApplicationHost host) : impl_(std::make_unique<Impl>(*this, std::move(host.clock))) {
+    Impl& d = *impl_;
+    d.hosted = true;
+    if (!host.platform || !host.createDevice)
+        throw Error("A platform and device factory are required");
+    d.platform = std::move(host.platform);
+    d.factory = std::move(host.createDevice);
+    d.commit = std::move(host.commit);
+    d.wake = std::move(host.wakeUp);
+    if (!d.wake)
+        d.wake = [&d] { d.platform->wakeUp(); };
+    d.scheduler.setWakeUp([&d] { d.wake(); });
+    d.device = d.makeDevice();
     d.renderer = std::make_unique<paint::Renderer>(*d.device);
     d.fonts = std::make_unique<text::FontLibrary>();
     // (its distance fields: the text of what zooms, sharp at any size)
     d.atlas = std::make_unique<text::GlyphAtlas>(d.renderer->addTexture(), 2048, d.renderer->addTexture(), 1024);
     d.icons = std::make_unique<IconAtlas>(d.renderer->addTexture());
-    d.images = std::make_unique<ImageStore>([renderer = d.renderer.get()](rhi::Filter filter) { return renderer->addTexture(nullptr, filter); });
+    d.images = std::make_unique<ImageStore>([&d](rhi::Filter filter) { return d.renderer->addTexture(nullptr, filter); });
     d.translator = std::make_unique<Translator>();
     d.context = std::make_unique<UiContext>(UiContext{*d.fonts, *d.atlas, *d.translator, Theme::dark(), &d, &d.scheduler, d.icons.get(), d.images.get()});
 #ifdef _MSC_VER
@@ -1295,7 +1370,85 @@ std::span<const std::unique_ptr<Window>> Application::windows() const {
     return impl_->opened;
 }
 
+void Application::suspendSurfaces() {
+    Impl& d = *impl_;
+    if (d.inFrame || d.pumping || d.running)
+        throw Error("Cannot suspend during a frame");
+    d.suspended = true;
+    for (Window* w : d.allWindows())
+        w->surface_.reset();
+}
+
+void Application::restoreSurfaces(bool replaceDevice) {
+    Impl& d = *impl_;
+    if (!d.suspended || d.pumping)
+        throw Error("Suspend surfaces before restoring them");
+    // Acquire everything before committing. A failed attempt leaves all windows suspended and retryable.
+    auto device = replaceDevice ? d.makeDevice() : nullptr;
+    auto renderer = device ? std::make_unique<paint::Renderer>(*device) : nullptr;
+    if (renderer)
+        renderer->restoreTextureSlots(*d.renderer);
+    const auto windows = d.allWindows();
+    std::vector<std::unique_ptr<rhi::Surface>> surfaces;
+    for (Window* w : windows)
+        surfaces.push_back(d.makeSurface(device ? *device : *d.device, *w->window_));
+    if (device) {
+        for (Window* w : windows) {
+            w->buffers_ = {};
+            w->compositionBuffers_ = {};
+            w->offscreen_.reset();
+            w->offscreenDepth_.reset();
+            w->backdrop_.reset();
+        }
+        d.atlas->releaseDeviceResources();
+        d.icons->releaseDeviceResources();
+        d.images->releaseDeviceResources();
+        d.renderer = std::move(renderer);
+        d.device = std::move(device);
+    }
+    for (std::size_t i = 0; i < windows.size(); ++i) {
+        Window& w = *windows[i];
+        w.surface_ = std::move(surfaces[i]);
+        w.root_.setSize(w.window_->size());
+        w.root_.setScale(w.window_->scale());
+        w.root_.invalidatePaint();
+    }
+    d.suspended = false;
+    d.wake();
+}
+
+FrameResult Application::pump() {
+    Impl& d = *impl_;
+    if (d.pumping || d.inFrame || d.running)
+        throw Error("Cannot enter a frame recursively");
+    Impl::Active pumping(d.pumping);
+    FrameResult result;
+    if (!d.quitting && !d.suspended && !d.opened.empty())
+        d.dispatchFrame();
+    if (d.quitting || d.opened.empty()) {
+        d.quittingSoon();
+        result.exitCode = d.exitCode;
+        return result;
+    }
+    if (d.suspended)
+        return result;
+    const auto which = d.windowsToDraw(false);
+    if (!which.empty()) {
+        result.retry = !d.draw(which);
+        result.submitted = true;
+        if (d.logFrames)
+            d.frameDrawn(which.size());
+    }
+    result.nextWake = d.scheduler.nextDeadline();
+    if (d.systemMoving || !d.windowsToDraw(false).empty())
+        result.nextWake = d.scheduler.now();
+    return result;
+}
+
 int Application::run(int frames) {
+    if (impl_->suspended || impl_->pumping || impl_->running || impl_->inFrame)
+        throw Error("Cannot run while suspended or inside a frame");
+    Impl::Active running(impl_->running);
     Impl& d = *impl_;
     bool retry = false;     // a window had no image to draw into: drawn again soon
     int drawn = 0, attempts = 0;
@@ -1326,15 +1479,7 @@ int Application::run(int frames) {
         // is drawn next shows the newest of it, not what came a refresh before
         d.waitForSurfaces();
 
-        platform::Event event;
-        while (!d.quitting && d.platform->pollEvent(event))
-            d.handle(event);
-        d.systemMoveEnds();
-        d.checkFocus();
-        // the timers due and the animations' steps: what they change is drawn in this frame
-        d.scheduler.tick();
-        d.quittingSoon();
-        d.closeWindows();
+        d.dispatchFrame();
         if (d.quitting || d.opened.empty())
             break;
 
@@ -1402,7 +1547,7 @@ DockingHost& Application::docking() {
 void Application::quit(int exitCode) {
     impl_->quitting = true;
     impl_->exitCode = exitCode;
-    impl_->platform->wakeUp();
+    impl_->wake();
 }
 
 const UiContext& Application::context() const {

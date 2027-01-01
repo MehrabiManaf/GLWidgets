@@ -34,6 +34,7 @@ public:
     // ids of its own.
     explicit ImageStore(std::function<paint::TextureId(rhi::Filter)> newTexture = {});
     ~ImageStore();
+    void releaseDeviceResources();
     ImageStore(const ImageStore&) = delete;
     ImageStore& operator=(const ImageStore&) = delete;
 
