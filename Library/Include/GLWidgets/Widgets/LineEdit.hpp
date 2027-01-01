@@ -52,6 +52,13 @@ public:
     void setEchoMode(EchoMode mode);
     EchoMode echoMode() const { return echoMode_; }
     void setPlaceholder(LocalizedText placeholder);
+    void setTextAlignment(text::TextAlignment alignment);
+    text::TextAlignment textAlignment() const { return alignment_; }
+    void setVerticalTextAlignment(text::VerticalAlignment alignment);
+    text::VerticalAlignment verticalTextAlignment() const { return vertical_; }
+    // Unset keeps Start/End relative to the UI. Auto follows the typed text.
+    void setTextDirection(std::optional<text::TextDirection> direction);
+    std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setOnChanged(std::function<void(const std::string&)> onChanged) { onChanged_ = std::move(onChanged); }
     void setOnSubmit(std::function<void(const std::string&)> onSubmit) { onSubmit_ = std::move(onSubmit); }
     void setStyle(std::optional<LineEditStyle> style);
@@ -107,6 +114,9 @@ private:
     std::optional<LineEditStyle> style_;
     std::function<bool(std::string_view)> accepts_;
     EchoMode echoMode_ = EchoMode::Normal;
+    text::TextAlignment alignment_ = text::TextAlignment::Start;
+    std::optional<text::TextDirection> direction_;
+    text::VerticalAlignment vertical_ = text::VerticalAlignment::Center;
     std::vector<std::size_t> maskOffsets_;
     float endRoom_ = 0;
     // (in its end room, what is there's: a spin box's arrows)

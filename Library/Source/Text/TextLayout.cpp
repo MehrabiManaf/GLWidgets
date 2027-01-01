@@ -168,17 +168,10 @@ void TextLayout::Data::layout() {
     float widest = 0;
     for (const TextLine& line : lines)
         widest = std::max(widest, line.width);
-    const float box = std::isfinite(options.maxWidth) ? options.maxWidth : widest;
+    const float box = std::max(options.alignmentWidth, std::isfinite(options.maxWidth) ? options.maxWidth : widest);
     for (std::size_t l = 0; l < lines.size(); ++l) {
         TextLine& line = lines[l];
-        TextAlignment alignment = options.alignment;
-        if (alignment == TextAlignment::Start)
-            alignment = line.rightToLeft ? TextAlignment::Right : TextAlignment::Left;
-        else if (alignment == TextAlignment::End)
-            alignment = line.rightToLeft ? TextAlignment::Left : TextAlignment::Right;
-        const float left = alignment == TextAlignment::Left    ? 0.0f
-                           : alignment == TextAlignment::Right ? box - line.width
-                                                               : (box - line.width) / 2;
+        const float left = alignmentOffset(options.alignment, line.rightToLeft, box - line.width);
         const float shift = left - line.left;       // line.left: where its content is before alignment
         for (std::size_t g = line.firstGlyph; g < line.firstGlyph + line.glyphCount; ++g)
             glyphs[g].position.x += shift;
@@ -376,7 +369,7 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
 
         // the spaces the line ends with do not count: they hang past its end (on the left in right to left)
         std::size_t contentEnd = lineEnd;
-        while (contentEnd > lineBegin && isSpace(static_cast<unsigned char>(text[contentEnd - 1])))
+        while (!options.includeTrailingSpaces && contentEnd > lineBegin && isSpace(static_cast<unsigned char>(text[contentEnd - 1])))
             --contentEnd;
         const float trailing = widthOf(contentEnd, lineEnd);
         line.width = x - trailing;
@@ -505,6 +498,29 @@ TextLayout::Caret TextLayout::caret(std::size_t offset) const {
     if (last)
         x = last->rightToLeft ? last->x0 : last->x1;
     return {Point{x, line.top}, line.height, l};
+}
+
+std::size_t TextLayout::visualNeighbour(std::size_t offset, bool right) const {
+    const auto here = caret(offset);
+    const auto& d = *data_;
+    const auto& row = d.lines[here.line];
+    auto best = offset;
+    float distance = std::numeric_limits<float>::infinity();
+    const auto consider = [&](std::size_t candidate, float x) {
+        const float delta = right ? x - here.top.x : here.top.x - x;
+        if (delta > .01f && delta < distance) {
+            distance = delta;
+            best = candidate;
+        }
+    };
+    for (const auto& box : d.boxesOf(here.line)) {
+        for (auto i = box.begin; i < box.end; i = nextOffset(i))
+            if (d.graphemeBoundary[i]) consider(i, d.xAt(box, i));
+    }
+    // A soft line break shares its end offset with the next row's first character.
+    const auto end = caret(row.end);
+    if (end.line == here.line) consider(row.end, end.top.x);
+    return best;
 }
 
 std::size_t TextLayout::hitTest(Point point) const {

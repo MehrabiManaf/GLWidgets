@@ -842,6 +842,36 @@ void TextEdit::highlightTo(std::size_t line) {
     }
 }
 
+void TextEdit::setTextAlignment(text::TextAlignment alignment) {
+    if (alignment_ == alignment) return;
+    alignment_ = alignment;
+    column_.reset();
+    cache_.clear();
+    invalidateLayout();
+    invalidatePaint();
+}
+
+void TextEdit::setVerticalTextAlignment(text::VerticalAlignment alignment) {
+    if (vertical_ == alignment) return;
+    vertical_ = alignment;
+    invalidatePaint();
+    updateInputArea();
+}
+
+float TextEdit::documentTop() const {
+    if (vertical_ == text::VerticalAlignment::Top) return text_.y;
+    const float extra = text_.height - static_cast<float>(lineTop(lines_.size()));
+    return text_.y + text::alignmentOffset(vertical_, std::max(0.f, extra));
+}
+
+void TextEdit::setTextDirection(std::optional<text::TextDirection> direction) {
+    if (direction_ == direction) return;
+    direction_ = direction;
+    column_.reset();
+    onStyleChanged();
+    invalidatePaint();
+}
+
 void TextEdit::setWrap(bool wrap) {
     if (wrap == wrap_) return;
     wrap_ = wrap;
@@ -851,7 +881,10 @@ void TextEdit::setWrap(bool wrap) {
 
 std::unique_ptr<text::TextLayout> TextEdit::makeLayout(std::size_t line) const {
     text::TextOptions options;
-    options.direction = text::TextDirection::LeftToRight;
+    options.direction = direction_.value_or(text::TextDirection::LeftToRight);
+    options.alignment = alignment_;
+    options.includeTrailingSpaces = !wrap_;
+    options.alignmentWidth = alignmentWidth_;
     if (wrap_ && wrapWidth_ > 0) options.maxWidth = wrapWidth_;
     std::vector<text::FontSpan> spans;
     auto it = std::lower_bound(blocks_.begin(), blocks_.end(), TextPosition{line, 0},
@@ -1003,7 +1036,7 @@ double TextEdit::maximumOffsetY() const {
 }
 
 float TextEdit::maximumOffsetX() const {
-    if (wrap_) return 0;
+    if (wrap_ || widest_ <= text_.width - 2 * textPad) return 0;
     return std::max(0.0f, widest_ + textPad + 4 * digitWidth_ - text_.width);
 }
 
@@ -1092,7 +1125,6 @@ void TextEdit::scrollTo(TextPosition position) {
     if (wrap_) return;
     // across, with a few characters' room past the caret
     const float x = caret.top.x;
-    widest_ = std::max(widest_, x);
     const float room = 4 * digitWidth_;
     if (x < offsetX_ + room)
         setHorizontalOffset(x - room);
@@ -1103,11 +1135,11 @@ void TextEdit::scrollTo(TextPosition position) {
 Point TextEdit::pointOf(TextPosition position) {
     position = clamped(position);
     const auto pos = laid(position.line).layout->caret(position.column).top;
-    return {text_.x + textPad - offsetX_ + pos.x, text_.y + static_cast<float>(lineTop(position.line) - offsetY_) + pos.y};
+    return {text_.x + textPad - offsetX_ + pos.x, documentTop() + static_cast<float>(lineTop(position.line) - offsetY_) + pos.y};
 }
 
 TextPosition TextEdit::positionAt(Point point) {
-    const double y = point.y - text_.y + offsetY_;
+    const double y = point.y - documentTop() + offsetY_;
     const std::size_t line = lineAt(y);
     const float x = point.x - (text_.x + textPad) + offsetX_;
     return {line, laid(line).layout->hitTest({x, static_cast<float>(y - lineTop(line))})};
@@ -1149,6 +1181,15 @@ void TextEdit::arrangeContent(const Rect& content) {
     showBar_ = lineTop(lines_.size()) > inner.height + 0.5;
     if (showBar_)
         text_.width = narrow;
+    // Unwrapped rows are positioned in the viewport without reflowing the document.
+    const bool left = alignment_ == text::TextAlignment::Left || (alignment_ == text::TextAlignment::Start &&
+        direction_.value_or(text::TextDirection::LeftToRight) == text::TextDirection::LeftToRight);
+    const float box = wrap_ || left ? 0.f : std::max(0.f, text_.width - 2 * textPad);
+    if (alignmentWidth_ != box) {
+        alignmentWidth_ = box;
+        cache_.clear();
+        column_.reset();
+    }
     fit();
     // a bar across under the lines when one laid out so far is longer than shows
     showAcross_ = maximumOffsetX() > 0;
@@ -1156,6 +1197,7 @@ void TextEdit::arrangeContent(const Rect& content) {
         text_.height = std::max(0.0f, text_.height - barWidth);
     offsetY_ = std::clamp(offsetY_, 0.0, maximumOffsetY());
     offsetX_ = std::clamp(offsetX_, 0.0f, maximumOffsetX());
+    if (hasFocus()) updateInputArea();
 }
 
 // ---- painting ----
@@ -1191,10 +1233,11 @@ void TextEdit::paint(PaintContext& context) {
     const TextRange sel = selection();
     const bool focused = hasFocus();
     const std::vector<const text::Font*> numberFonts = fonts();
+    const float documentY = documentTop();
 
     p.pushClip(text_);
     for (std::size_t line = first; line < last; ++line) {
-        const float y = text_.y + static_cast<float>(lineTop(line) - offsetY_);
+        const float y = documentY + static_cast<float>(lineTop(line) - offsetY_);
         const Laid& l = laid(line);
         const Point origin{text_.x + textPad - offsetX_, y};
         if (currentLine_ && line == caret_.line && !hasSelection() && !readOnly_)
@@ -1209,7 +1252,8 @@ void TextEdit::paint(PaintContext& context) {
                 p.fillRect({origin.x + r.x, y + r.y, r.width, tops_.empty() ? lineHeight_ : r.height}, s.selection);
             if (line < sel.to.line) {
                 const auto end = l.layout->caret(lines_[line].size());
-                p.fillRect({origin.x + end.top.x, y + end.top.y, digitWidth_ / 2, end.height}, s.selection);
+                const bool rtl = l.layout->lines()[end.line].rightToLeft;
+                p.fillRect({origin.x + end.top.x - (rtl ? digitWidth_ / 2 : 0), y + end.top.y, digitWidth_ / 2, end.height}, s.selection);
             }
         }
         context.drawText(*l.layout, origin, s.text, l.colors);
@@ -1219,7 +1263,7 @@ void TextEdit::paint(PaintContext& context) {
     // the caret: gliding to where it went (the theme's fast motion), in the text's coordinates (scrolling moves it with
     // the text)
     if (focused && !readOnly_) {
-        const Point scrolled{text_.x + textPad - offsetX_, text_.y - static_cast<float>(offsetY_)};
+        const Point scrolled{text_.x + textPad - offsetX_, documentY - static_cast<float>(offsetY_)};
         const Point at = pointOf(caret_) - scrolled;
         if (!caretPlaced_) {
             caretPlaced_ = true;
@@ -1244,7 +1288,7 @@ void TextEdit::paint(PaintContext& context) {
     if (lineNumbers_) {
         p.pushClip({area_.x, area_.y, text_.x - area_.x, area_.height});
         for (std::size_t line = first; line < last; ++line) {
-            const float y = text_.y + static_cast<float>(lineTop(line) - offsetY_);
+            const float y = documentY + static_cast<float>(lineTop(line) - offsetY_);
             const text::TextLayout number(std::to_string(line + 1), text::TextStyle{numberFonts, s.fontSize});
             const float x = text_.x - gutterPad - number.size().width;
             context.drawText(number, {x, y}, line == caret_.line ? s.currentLineNumber : s.lineNumber);
@@ -1426,20 +1470,40 @@ void TextEdit::onKey(KeyEvent& event) {
     const bool shift = platform::hasAny(event.modifiers, platform::KeyModifiers::Shift);
     const bool byWord = platform::hasAny(event.modifiers, platform::wordModifier);
     const bool shortcut = platform::hasAny(event.modifiers, platform::shortcutModifier);
+    // A focused log must consume these keys before the window can undo a document edit.
+    if (shortcut && !undoEnabled_ && hasFocus() && (event.key == Key::Z || event.key == Key::Y)) {
+        event.handled = true;
+        return;
+    }
     const TextRange sel = selection();
     switch (event.key) {
     case Key::Left:
-        if (hasSelection() && !shift)
-            moveTo(sel.from, false);
-        else
-            moveTo(previousPosition(caret_, byWord), shift);
+    case Key::Right: {
+        const bool right = event.key == Key::Right;
+        const auto& layout = *laid(caret_.line).layout;
+        const auto row = layout.caret(caret_.column).line;
+        const bool forward = right != layout.lines()[row].rightToLeft;
+        if (hasSelection() && !shift) {
+            const auto a = pointOf(sel.from), b = pointOf(sel.to);
+            const bool to = a.y == b.y ? right == (b.x > a.x) : forward;
+            moveTo(to ? sel.to : sel.from, false);
+        } else if (byWord || !direction_) {
+            moveTo(forward ? nextPosition(caret_, byWord) : previousPosition(caret_, byWord), shift);
+        } else {
+            const auto next = layout.visualNeighbour(caret_.column, right);
+            if (next != caret_.column) {
+                moveTo({caret_.line, next}, shift);
+            } else if (forward) {
+                if (row + 1 < layout.lines().size()) moveTo({caret_.line, layout.lines()[row + 1].begin}, shift);
+                else if (caret_.line + 1 < lines_.size()) moveTo({caret_.line + 1, 0}, shift);
+            } else if (row > 0) {
+                moveTo({caret_.line, layout.previousOffset(layout.lines()[row].begin)}, shift);
+            } else if (caret_.line > 0) {
+                moveTo({caret_.line - 1, lines_[caret_.line - 1].size()}, shift);
+            }
+        }
         break;
-    case Key::Right:
-        if (hasSelection() && !shift)
-            moveTo(sel.to, false);
-        else
-            moveTo(nextPosition(caret_, byWord), shift);
-        break;
+    }
     case Key::Up: moveTo(vertical(caret_, -1), shift, true); break;
     case Key::Down: moveTo(vertical(caret_, 1), shift, true); break;
     case Key::PageUp: moveTo(vertical(caret_, -static_cast<std::ptrdiff_t>(pageLines())), shift, true); break;

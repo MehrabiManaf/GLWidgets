@@ -39,6 +39,12 @@ public:
     void setFontSize(float size);                       // dips; 0: the theme's
     void setColor(std::optional<Color> color);          // none: the theme's text color
     void setTextAlignment(text::TextAlignment alignment);
+    text::TextAlignment textAlignment() const { return alignment_; }
+    void setVerticalTextAlignment(text::VerticalAlignment alignment);
+    text::VerticalAlignment verticalTextAlignment() const { return vertical_; }
+    // Unset keeps Start/End relative to the UI. Auto follows each paragraph.
+    void setTextDirection(std::optional<text::TextDirection> direction);
+    std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setWrap(bool wrap);
     void setElide(bool elide);
     // Whether it shows its text cut (elide, and not wide enough), as it was last painted.
@@ -68,6 +74,8 @@ private:
     std::optional<Color> color_;
     bool muted_ = false;
     text::TextAlignment alignment_ = text::TextAlignment::Start;
+    std::optional<text::TextDirection> direction_;
+    text::VerticalAlignment vertical_ = text::VerticalAlignment::Center;
     bool wrap_ = false;
     bool elide_ = false;
 

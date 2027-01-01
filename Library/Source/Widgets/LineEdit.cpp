@@ -32,12 +32,6 @@ std::size_t codePointBytes(const std::string& s, int count) {
     return i;
 }
 
-// The width of a line's text with the spaces it ends with (a layout's size leaves them out): typed at its end, they are
-// room the caret goes past.
-float typedWidth(const text::TextLayout& layout) {
-    return std::max(layout.size().width, layout.caret(layout.text().size()).top.x);
-}
-
 // One line: line feeds of pasted text become spaces.
 std::string oneLine(std::string text) {
     std::erase(text, '\r');
@@ -146,6 +140,27 @@ void LineEdit::onLanguageChanged() {
 
 // ---- layout ----
 
+void LineEdit::setTextAlignment(text::TextAlignment alignment) {
+    if (alignment_ == alignment) return;
+    alignment_ = alignment;
+    invalidatePaint();
+    updateInputArea();
+}
+
+void LineEdit::setVerticalTextAlignment(text::VerticalAlignment alignment) {
+    if (vertical_ == alignment) return;
+    vertical_ = alignment;
+    invalidatePaint();
+    updateInputArea();
+}
+
+void LineEdit::setTextDirection(std::optional<text::TextDirection> direction) {
+    if (direction_ == direction) return;
+    direction_ = direction;
+    onStyleChanged();
+    invalidatePaint();
+}
+
 void LineEdit::setEchoMode(EchoMode mode) {
     if (echoMode_ == mode) return;
     echoMode_ = mode;
@@ -190,7 +205,8 @@ const text::TextLayout* LineEdit::textLayout() {
     if (!layout_) {
         // aligned here (textOrigin), not by the layout
         layout_.emplace(shown(), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize},
-                        text::TextOptions{.alignment = text::TextAlignment::Left});
+                        text::TextOptions{.direction = direction_.value_or(text::TextDirection::Auto),
+                                          .alignment = text::TextAlignment::Left, .includeTrailingSpaces = true});
     }
     return &*layout_;
 }
@@ -201,7 +217,8 @@ const text::TextLayout* LineEdit::placeholderLayout() {
         return nullptr;
     if (!placeholderLayout_) {
         placeholderLayout_.emplace(translate(placeholder_), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize},
-                                   text::TextOptions{.alignment = text::TextAlignment::Left});
+                                   text::TextOptions{.direction = direction_.value_or(text::TextDirection::Auto),
+                                                     .alignment = text::TextAlignment::Left});
     }
     return &*placeholderLayout_;
 }
@@ -214,19 +231,21 @@ Size LineEdit::measureContent(Size) {
 void LineEdit::arrangeContent(const Rect& content) {
     content_ = content;
     scrollToCaret();
+    updateInputArea();
 }
 
 Point LineEdit::textOrigin() {
     const text::TextLayout* layout = textLayout();
     if (!layout)
         return {content_.x, content_.y};
-    const Size size{typedWidth(*layout), layout->size().height};
+    const Size size = layout->size();
     // its line's height in the middle: the caret and the selection, which span it (its letters are moved by its optical
     // offset where they are drawn)
-    const float y = content_.y + (content_.height - size.height) / 2;
-    // a text that fits is at the start side; a longer one is scrolled
-    if (size.width <= content_.width)
-        return {rightToLeft() ? content_.right() - size.width : content_.x, y};
+    const float y = content_.y + text::alignmentOffset(vertical_, content_.height - size.height);
+    if (size.width <= content_.width) {
+        const bool rtl = direction_ ? layout->lines().front().rightToLeft : rightToLeft();
+        return {content_.x + text::alignmentOffset(alignment_, rtl, content_.width - size.width), y};
+    }
     return {content_.x - scroll_, y};
 }
 
@@ -252,7 +271,7 @@ void LineEdit::scrollToCaret() {
     const text::TextLayout* layout = textLayout();
     if (!layout)
         return;
-    const float width = typedWidth(*layout), room = content_.width;
+    const float width = layout->size().width, room = content_.width;
     if (width <= room) {
         scroll_ = 0;
         return;
@@ -319,21 +338,8 @@ std::size_t LineEdit::visualNeighbour(bool right) {
     const text::TextLayout* layout = textLayout();
     if (!layout)
         return caret_;
-    if (echoMode_ != EchoMode::Normal) return adjacent(caret_, right);
-    // the caret position nearest on that side of the screen, wherever it is in the text (directions mix)
-    const float x = layout->caret(caret_).top.x;
-    std::size_t best = caret_;
-    float bestDistance = std::numeric_limits<float>::infinity();
-    for (std::size_t o = 0;; o = layout->nextOffset(o)) {
-        const float dx = layout->caret(o).top.x - x;
-        if ((right ? dx > 0.01f : dx < -0.01f) && std::abs(dx) < bestDistance) {
-            best = o;
-            bestDistance = std::abs(dx);
-        }
-        if (o >= text_.size())
-            break;
-    }
-    return best;
+    if (echoMode_ != EchoMode::Normal) return adjacent(caret_, right != layout->lines().front().rightToLeft);
+    return layout->visualNeighbour(caret_, right);
 }
 
 std::size_t LineEdit::wordBoundary(bool forward) const {
@@ -540,8 +546,9 @@ void LineEdit::paint(PaintContext& context) {
     if (text_.empty() && composition_.empty()) {
         if (const text::TextLayout* placeholder = placeholderLayout(); placeholder && !placeholder->text().empty()) {
             const float w = placeholder->size().width;
-            const Point at{rightToLeft() ? content_.right() - w : content_.x,
-                           content_.y + (content_.height - placeholder->size().height) / 2 + placeholder->opticalOffset()};
+            const bool rtl = direction_ ? placeholder->lines().front().rightToLeft : rightToLeft();
+            const Point at{content_.x + text::alignmentOffset(alignment_, rtl, content_.width - w),
+                           content_.y + text::alignmentOffset(vertical_, content_.height - placeholder->size().height) + placeholder->opticalOffset()};
             context.drawText(*placeholder, at, s.placeholder);
         }
     }

@@ -39,6 +39,20 @@ enum class TextAlignment : std::uint8_t {
     Center,
 };
 
+constexpr float alignmentOffset(TextAlignment alignment, bool rtl, float space) {
+    if (alignment == TextAlignment::Center) return space / 2;
+    const bool right = alignment == TextAlignment::Right || (alignment == TextAlignment::Start && rtl) ||
+                       (alignment == TextAlignment::End && !rtl);
+    return right ? space : 0.f;
+}
+
+enum class VerticalAlignment : std::uint8_t { Top, Center, Bottom };
+
+constexpr float alignmentOffset(VerticalAlignment alignment, float space) {
+    if (alignment == VerticalAlignment::Center) return space / 2;
+    return alignment == VerticalAlignment::Bottom ? space : 0.f;
+}
+
 struct TextStyle {
     std::vector<const Font*> fonts;     // tried in order for each character; at least one
     float size = 14;                    // dips
@@ -51,6 +65,8 @@ struct TextOptions {
     // Lines are aligned in maxWidth, or in the widest line when there is no maxWidth.
     TextAlignment alignment = TextAlignment::Start;
     std::string language;               // BCP 47 ("fa", "en"...), for shaping and line breaking; empty: the system's
+    float alignmentWidth = 0;           // minimum alignment box, independent of wrapping
+    bool includeTrailingSpaces = false; // editable text needs room for the caret after spaces
 };
 
 // Non-overlapping UTF-8 ranges in order. Missing font or size inherits the
@@ -77,7 +93,7 @@ struct TextLine {
     float height = 0;
     float baseline = 0;                 // from the layout's top
     float left = 0;                     // of its content, after alignment
-    float width = 0;                    // of its content, without the spaces it ends with
+    float width = 0;                    // of its content, excluding trailing spaces by default
     std::size_t firstGlyph = 0;         // its glyphs in glyphs(), in visual order (left to right)
     std::size_t glyphCount = 0;
     bool rightToLeft = false;           // the direction of its paragraph
@@ -99,7 +115,7 @@ public:
 
     const std::string& text() const;
     const TextStyle& style() const;
-    // The widest line's width (without trailing spaces) and the height of all lines.
+    // The widest line's width (excluding trailing spaces by default) and the height of all lines.
     Size size() const;
     // What a text of one line is moved down by to look centered in its height (TextLine::opticalShift): what widgets that
     // place a line in a box add to its origin. None for a text of several lines, which is not centered.
@@ -117,6 +133,8 @@ public:
     // Where the caret goes before the character at `offset` (after the last one at text().size()). At a boundary between
     // runs of two directions, it is where the character at `offset` is.
     Caret caret(std::size_t offset) const;
+    // Nearest caret on the same visual row in this direction, or offset at the edge.
+    std::size_t visualNeighbour(std::size_t offset, bool right) const;
     // The offset of the caret position nearest to `point`.
     std::size_t hitTest(Point point) const;
     // Rectangles covering the characters in [from, to): one per piece of the selection, several on a line where directions mix.

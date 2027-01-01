@@ -31,6 +31,7 @@ SearchField::SearchField(Props props) : onChanged_(std::move(props.onChanged)) {
         },
         .onSubmit = std::move(props.onSubmit)}));
     field_->setEndRoom(buttonRoom);
+    field_->setAlignment(Alignment::Stretch, Alignment::Stretch);
     clearing_.set(field_->text().empty() ? 0.0f : 1.0f);
 }
 

@@ -44,6 +44,34 @@ struct Field {
 
 } // namespace
 
+TEST(alignedInputKeepsItsCaretAndMouseInTheSamePlace) {
+    Field f("سلام ");
+    f.edit->setTextDirection(text::TextDirection::Auto);
+    f.root.layout();
+    f.key(Key::Home);
+    CHECK(f.host.inputArea.x > 375);
+    f.key(Key::End);
+    CHECK(f.host.inputArea.x > 300 && f.host.inputArea.x < 375);
+    f.edit->setTextAlignment(text::TextAlignment::Center);
+    CHECK(f.host.inputArea.x > 140 && f.host.inputArea.x < 200);
+    f.key(Key::Home);
+    const auto x = f.host.inputArea.x;
+    f.key(Key::End);
+    f.root.dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, true, 1, {x, 20}});
+    f.root.dispatch(platform::MouseButtonChanged{1, platform::MouseButton::Left, false, 1, {x, 20}});
+    CHECK(f.edit->caret() == 0);
+    f.edit->setTextAlignment(text::TextAlignment::Left);
+    CHECK(f.host.inputArea.x < 90);
+    f.edit->setAlignment(Alignment::Stretch, Alignment::Stretch);
+    f.root.setSize({400, 90});
+    f.root.layout();
+    CHECK(f.edit->size().height == 90);
+    f.edit->setVerticalTextAlignment(text::VerticalAlignment::Top);
+    const auto top = f.host.inputArea.y;
+    f.edit->setVerticalTextAlignment(text::VerticalAlignment::Bottom);
+    CHECK(f.host.inputArea.y > top + 25);
+}
+
 TEST(typingAndDeleting) {
     Field f;
     CHECK(f.host.textInput);            // the focus starts text input

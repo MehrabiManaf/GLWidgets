@@ -5,8 +5,8 @@
 // a field of several lines. Plain unwrapped logs lay out only visible lines. Optional wrapping and inline styles
 // keep cumulative logical line heights, with glyphs cached near the viewport. A soft wrap never inserts a newline.
 //
-// Each line is laid out left to right whatever is in it (code reads so), the Persian or Arabic in its strings and comments
-// shaped and ordered as it is written. Positions are lines and bytes in them (UTF-8); the caret moves by graphemes.
+// The default is left to right for code. Auto chooses a direction for each paragraph.
+// Positions are lines and bytes in them (UTF-8). The caret moves by graphemes.
 //
 // The keys: arrows (with the word modifier: by words; Up and Down keep the column they started from), Home (to the first
 // character that is not a space, then the line's start), End, Page Up / Down, Ctrl+Home / End; Shift extends the
@@ -15,6 +15,7 @@
 // caret, a drag selects, a double click selects a word, a triple one a line; the wheel scrolls (across with Shift).
 #include <GLWidgets/Export.hpp>
 #include <GLWidgets/Text/DrawText.hpp>
+#include <GLWidgets/Text/TextLayout.hpp>
 #include <GLWidgets/Widgets/Animation.hpp>
 #include <GLWidgets/Widgets/Highlighter.hpp>
 #include <GLWidgets/Widgets/Menu.hpp>
@@ -109,6 +110,12 @@ public:
     TextBlockStyle blockStyleAt(TextPosition position) const;
     void setWrap(bool wrap);
     bool wrap() const { return wrap_; }
+    void setTextAlignment(text::TextAlignment alignment);
+    text::TextAlignment textAlignment() const { return alignment_; }
+    void setVerticalTextAlignment(text::VerticalAlignment alignment);
+    text::VerticalAlignment verticalTextAlignment() const { return vertical_; }
+    void setTextDirection(std::optional<text::TextDirection> direction);
+    std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setOnCaretChanged(std::function<void(TextPosition)> handler) {
         reportedCaret_ = caret_;
         onCaretChanged_ = std::move(handler);
@@ -298,6 +305,11 @@ private:
     std::vector<Block> blocks_;
     bool wrap_ = false;
     float wrapWidth_ = 0;
+    text::TextAlignment alignment_ = text::TextAlignment::Start;
+    std::optional<text::TextDirection> direction_;
+    float alignmentWidth_ = 0;
+    text::VerticalAlignment vertical_ = text::VerticalAlignment::Top;
+    float documentTop() const;
     std::vector<double> tops_; // prefix heights only for wrapped or styled documents
     std::optional<float> column_;           // where Up and Down keep the caret (dips from the text's start)
     std::vector<Step> undo_, redo_;

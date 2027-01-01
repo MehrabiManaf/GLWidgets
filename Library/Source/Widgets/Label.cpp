@@ -61,6 +61,18 @@ void Label::setTextAlignment(text::TextAlignment alignment) {
     }
 }
 
+void Label::setVerticalTextAlignment(text::VerticalAlignment alignment) {
+    if (vertical_ == alignment) return;
+    vertical_ = alignment;
+    invalidatePaint();
+}
+
+void Label::setTextDirection(std::optional<text::TextDirection> direction) {
+    if (direction_ == direction) return;
+    direction_ = direction;
+    textChanged();
+}
+
 void Label::setWrap(bool wrap) {
     if (wrap != wrap_) {
         wrap_ = wrap;
@@ -98,11 +110,11 @@ const text::TextLayout* Label::textLayout(float width) {
     if (!layout_ || maxWidth != layoutWidth_ || rtl != layoutRightToLeft_) {
         text::TextOptions options;
         options.maxWidth = maxWidth;
-        // Start and End are the layout direction's, whatever the direction of the text
+        options.direction = direction_.value_or(text::TextDirection::Auto);
         options.alignment = alignment_;
-        if (alignment_ == text::TextAlignment::Start)
+        if (!direction_ && alignment_ == text::TextAlignment::Start)
             options.alignment = rtl ? text::TextAlignment::Right : text::TextAlignment::Left;
-        else if (alignment_ == text::TextAlignment::End)
+        else if (!direction_ && alignment_ == text::TextAlignment::End)
             options.alignment = rtl ? text::TextAlignment::Left : text::TextAlignment::Right;
         const float size = fontSize_ > 0 ? fontSize_ : ui->theme.fontSize;
         layout_.emplace(ui->translator.resolve(text_), text::TextStyle{{&ui->defaultFont()}, size}, options);
@@ -131,7 +143,8 @@ const text::TextLayout* Label::elidedLayout(float width) {
         std::string start = text.substr(0, end);
         while (!start.empty() && start.back() == ' ')
             start.pop_back();
-        return text::TextLayout(start + "\xE2\x80\xA6", full->style());      // \u2026, in UTF-8
+        const auto direction = full->lines().front().rightToLeft ? text::TextDirection::RightToLeft : text::TextDirection::LeftToRight;
+        return text::TextLayout(start + "\xE2\x80\xA6", full->style(), {.direction = direction});
     };
     std::size_t low = 0, high = ends.size();       // how many graphemes: `low` fit, `high` may not
     while (low < high) {
@@ -174,15 +187,10 @@ void Label::paint(PaintContext& context) {
     // a wrapped text is aligned in its width by the layout; one line is placed here
     float x = content_.x;
     if (!wrap_) {
-        const bool rtl = rightToLeft();
-        const bool right = alignment_ == text::TextAlignment::Right || (alignment_ == text::TextAlignment::Start && rtl) ||
-                           (alignment_ == text::TextAlignment::End && !rtl);
-        if (alignment_ == text::TextAlignment::Center)
-            x += (content_.width - size.width) / 2;
-        else if (right)
-            x += content_.width - size.width;
+        const bool rtl = direction_ ? layout->lines().front().rightToLeft : rightToLeft();
+        x += text::alignmentOffset(alignment_, rtl, content_.width - size.width);
     }
-    const float y = content_.y + (content_.height - size.height) / 2 + layout->opticalOffset();
+    const float y = content_.y + text::alignmentOffset(vertical_, content_.height - size.height) + layout->opticalOffset();
     const Palette& palette = context.ui.theme.palette;
     const bool overflows = x < content_.x || x + size.width > content_.right() ||
                            y < content_.y || y + size.height > content_.bottom();

@@ -7,6 +7,7 @@
 #include "TestUi.hpp"
 
 #include <GLWidgets/Paint/DrawList.hpp>
+#include <GLWidgets/Widgets/Action.hpp>
 #include <GLWidgets/Widgets/Highlighter.hpp>
 #include <GLWidgets/Widgets/TextEdit.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
@@ -332,6 +333,74 @@ TEST(aLogFollowsItsEndWhileItIsThere) {
     e.edit->append("more");
     e.root.layout();
     CHECK(e.edit->verticalOffset() == 0 && e.edit->lineCount() == 101);
+}
+
+TEST(disabledLogUndoDoesNotReachDocumentShortcuts) {
+    Edited e("output");
+    e.edit->setReadOnly(true);
+    e.edit->setUndoEnabled(false);
+    int triggers = 0;
+    std::vector<std::shared_ptr<Action>> actions;
+    for (auto key : {Shortcut{platform::Key::Z, shortcut}, Shortcut{platform::Key::Y, shortcut},
+                     Shortcut{platform::Key::Z, shortcut | shift}}) {
+        auto action = std::make_shared<Action>("Document", [&] { ++triggers; });
+        action->setShortcut(key);
+        actions.push_back(action);
+    }
+    e.root.addShortcuts(&e, actions);
+    for (const auto& action : actions) e.key(action->shortcut().key, action->shortcut().modifiers);
+    e.key(platform::Key::A, shortcut);
+    e.key(platform::Key::C, shortcut);
+    CHECK(triggers == 0 && e.host.clipboard == "output");
+    e.root.setFocus(nullptr);
+    for (const auto& action : actions) e.key(action->shortcut().key, action->shortcut().modifiers);
+    CHECK(triggers == 3);
+}
+
+TEST(editorUsesParagraphDirectionAndAlignmentForCaretAndHitTesting) {
+    Edited e("Hello\nسلام\n\n123");
+    auto& edit = *e.edit;
+    edit.setLineNumbers(false);
+    edit.setTextDirection(text::TextDirection::Auto);
+    e.root.layout();
+    const auto left = edit.pointOf({0, 0});
+    const auto right = edit.pointOf({1, 0});
+    CHECK(left.x < 15 && right.x > 580);
+    CHECK(edit.positionAt(right) == (TextPosition{1, 0}));
+    edit.select({1, 0}, {1, 0});
+    e.key(platform::Key::Left);
+    CHECK(edit.caret() == (TextPosition{1, 2}) && edit.pointOf(edit.caret()).x < right.x);
+    e.key(platform::Key::Right);
+    CHECK(edit.caret() == (TextPosition{1, 0}));
+    edit.setTextAlignment(text::TextAlignment::Center);
+    e.root.layout();
+    CHECK(edit.pointOf({0, 0}).x > 240 && edit.pointOf({0, 0}).x < 300);
+    CHECK(edit.positionAt(edit.pointOf({1, 2})) == (TextPosition{1, 2}));
+    edit.setTextDirection(text::TextDirection::RightToLeft);
+    edit.setTextAlignment(text::TextAlignment::Start);
+    e.root.setSize({320, 180});
+    e.root.layout();
+    CHECK(edit.pointOf({2, 0}).x > 300 && edit.pointOf({3, 0}).x > 250);
+    edit.select({3, 0}, {3, 0});
+    e.key(platform::Key::Left);
+    CHECK(edit.caret() == (TextPosition{3, 0})); // a numeric run is LTR even in an RTL paragraph
+    edit.setVerticalTextAlignment(text::VerticalAlignment::Bottom);
+    const auto bottom = edit.pointOf({3, 1});
+    CHECK(bottom.y > 130 && edit.positionAt(bottom) == (TextPosition{3, 1}));
+    edit.setVerticalTextAlignment(text::VerticalAlignment::Center);
+    CHECK(edit.pointOf({3, 1}).y < bottom.y);
+    edit.setVerticalTextAlignment(text::VerticalAlignment::Top);
+    edit.setTextAlignment(text::TextAlignment::End);
+    edit.setWrap(true);
+    e.root.layout();
+    CHECK(edit.pointOf({0, 0}).x < 15 && edit.pointOf({1, 0}).x < 100);
+    edit.setText("سلام سلام سلام سلام سلام سلام سلام سلام سلام");
+    edit.setTextAlignment(text::TextAlignment::Start);
+    e.root.setSize({145, 180});
+    e.root.layout();
+    const auto point = edit.pointOf({0, edit.line(0).size()});
+    CHECK(point.y > 0 && point.x > 20);
+    CHECK(edit.positionAt(point) == (TextPosition{0, edit.line(0).size()}));
 }
 
 TEST(logBatchesKeepTheNewestLinesWithoutRecordingUndo) {
