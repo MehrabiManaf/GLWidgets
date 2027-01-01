@@ -44,6 +44,19 @@ struct Field {
 
 } // namespace
 
+TEST(letterSpacingMovesTheInputAreaWithoutEditingText) {
+    Field f("abc");
+    f.key(Key::End);
+    const auto before = f.host.inputArea.x;
+    f.edit->setLetterSpacing(5);
+    f.root.layout();
+    CHECK(f.host.inputArea.x == before + 10);
+    CHECK(f.changes == 0 && f.edit->caret() == 3);
+    f.edit->setLetterSpacing(0);
+    f.root.layout();
+    CHECK(f.host.inputArea.x == before);
+}
+
 TEST(alignedInputKeepsItsCaretAndMouseInTheSamePlace) {
     Field f("سلام ");
     f.edit->setTextDirection(text::TextDirection::Auto);

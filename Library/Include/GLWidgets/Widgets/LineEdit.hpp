@@ -58,6 +58,8 @@ public:
     text::VerticalAlignment verticalTextAlignment() const { return vertical_; }
     // Unset keeps Start/End relative to the UI. Auto follows the typed text.
     void setTextDirection(std::optional<text::TextDirection> direction);
+    void setLetterSpacing(float spacing);
+    float letterSpacing() const { return letterSpacing_; }
     std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setOnChanged(std::function<void(const std::string&)> onChanged) { onChanged_ = std::move(onChanged); }
     void setOnSubmit(std::function<void(const std::string&)> onSubmit) { onSubmit_ = std::move(onSubmit); }
@@ -116,6 +118,7 @@ private:
     EchoMode echoMode_ = EchoMode::Normal;
     text::TextAlignment alignment_ = text::TextAlignment::Start;
     std::optional<text::TextDirection> direction_;
+    float letterSpacing_ = 0;
     text::VerticalAlignment vertical_ = text::VerticalAlignment::Center;
     std::vector<std::size_t> maskOffsets_;
     float endRoom_ = 0;

@@ -57,6 +57,7 @@ struct TextStyle {
     std::vector<const Font*> fonts;     // tried in order for each character; at least one
     float size = 14;                    // dips
     float lineSpacing = 1;              // times the fonts' line height
+    float letterSpacing = 0;            // extra dips between shaped clusters, preserving cursive joins
 };
 
 struct TextOptions {

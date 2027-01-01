@@ -118,6 +118,8 @@ public:
     void setVerticalTextAlignment(text::VerticalAlignment alignment);
     text::VerticalAlignment verticalTextAlignment() const { return vertical_; }
     void setTextDirection(std::optional<text::TextDirection> direction);
+    void setLetterSpacing(float spacing);
+    float letterSpacing() const { return letterSpacing_; }
     std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setOnCaretChanged(std::function<void(TextPosition)> handler) {
         reportedCaret_ = caret_;
@@ -311,6 +313,7 @@ private:
     float wrapWidth_ = 0;
     text::TextAlignment alignment_ = text::TextAlignment::Start;
     std::optional<text::TextDirection> direction_;
+    float letterSpacing_ = 0;
     float alignmentWidth_ = 0;
     text::VerticalAlignment vertical_ = text::VerticalAlignment::Top;
     float documentTop() const;

@@ -872,6 +872,14 @@ void TextEdit::setTextDirection(std::optional<text::TextDirection> direction) {
     invalidatePaint();
 }
 
+void TextEdit::setLetterSpacing(float spacing) {
+    if (!std::isfinite(spacing) || spacing == letterSpacing_) return;
+    letterSpacing_ = spacing;
+    column_.reset();
+    onStyleChanged();
+    invalidatePaint();
+}
+
 void TextEdit::setLineSpacing(float multiplier) {
     if (!std::isfinite(multiplier) || multiplier <= 0 || multiplier == lineSpacing_) return;
     // Keep the same paragraph at the top even when it contains several font sizes.
@@ -918,7 +926,8 @@ std::unique_ptr<text::TextLayout> TextEdit::makeLayout(std::size_t line) const {
         }
         spans.push_back({begin, end, font, it->style.size});
     }
-    return std::make_unique<text::TextLayout>(lines_[line], text::TextStyle{fonts(), style().fontSize, lineSpacing_}, options, spans);
+    const text::TextStyle styleForLine{fonts(), style().fontSize, lineSpacing_, letterSpacing_};
+    return std::make_unique<text::TextLayout>(lines_[line], styleForLine, options, spans);
 }
 
 // Plain logs keep the constant-height path. Variable height documents keep

@@ -91,6 +91,67 @@ TEST(aGlyphsDistanceFieldIsInsideWhereItIs) {
     CHECK(atlas.fieldGlyph(fonts.defaultFont(), space.glyphs().front().glyph).rect.empty());
 }
 
+TEST(malformedUtf8IsSafeAndKeepsSourceOffsets) {
+    std::string input("A\0B", 3);
+    input += "\x80\xC0\x80\xE0\x80\x80\xED\xA0\x80\xF4\x90\x80\x80\xF8\xFE\xFF";
+    input += "سلام\uFFFD";
+    input += "\xF0\x9F";
+    const TextLayout t = layout(input);
+    CHECK(t.text() == input);
+    CHECK(t.lines().size() == 1);
+    CHECK(t.nextOffset(3) == 4 && t.nextOffset(4) == 5);
+    CHECK(t.previousOffset(input.size()) == input.size() - 1);
+    std::string binary;
+    for (int i = 0; i < 256; ++i) binary += static_cast<char>(i);
+    const auto wrapped = layout(binary, {.maxWidth = 100});
+    CHECK(!wrapped.lines().empty() && wrapped.text() == binary);
+    CHECK(!wrapped.selectionRects(0, binary.size()).empty());
+}
+
+TEST(letterSpacingIsBetweenClustersAndDropsAtLineBreaks) {
+    const TextStyle style{{&fonts().defaultFont()}, 16, 1, 4};
+    const auto normal = layout("xxxx");
+    const TextLayout spaced("xxxx", style);
+    CHECK(near(spaced.size().width, normal.size().width + 12));
+    CHECK(near(spaced.caret(2).top.x, normal.caret(2).top.x + 8));
+    checkCaretsRoundTrip(spaced);
+    const auto selection = spaced.selectionRects(1, 3);
+    CHECK(selection.size() == 1 && near(selection[0].width, spaced.caret(3).top.x - spaced.caret(1).top.x));
+    const TextLayout pair("xx", style);
+    const TextLayout wrapped("xxxx", style, {.maxWidth = pair.size().width + .1f});
+    CHECK(wrapped.lines().size() == 2);
+    for (const auto& line : wrapped.lines()) CHECK(near(line.width, pair.size().width));
+    checkCaretsRoundTrip(wrapped);
+    const TextLayout paragraph("xx  \nxx", style);
+    for (const auto& line : paragraph.lines()) CHECK(near(line.width, pair.size().width));
+    const TextLayout tight("iii", TextStyle{{&fonts().defaultFont()}, 16, 1, -30});
+    CHECK(tight.size().width < layout("iii").size().width);
+    checkCaretsRoundTrip(tight);
+}
+
+TEST(letterSpacingRespectsGraphemesAndJoinedScript) {
+    const TextStyle style{{&fonts().defaultFont()}, 16, 1, 5};
+    const std::string marked = "a\u0301b";
+    const TextLayout accent(marked, style);
+    CHECK(near(accent.size().width, layout(marked).size().width + 5));
+    checkCaretsRoundTrip(accent);
+    const std::string word = "فارسی";
+    const auto natural = layout(word);
+    const TextLayout joined(word, style);
+    CHECK(near(joined.size().width, natural.size().width));
+    if (CHECK(joined.glyphs().size() == natural.glyphs().size())) {
+        for (std::size_t i = 0; i < joined.glyphs().size(); ++i) {
+            CHECK(joined.glyphs()[i].glyph == natural.glyphs()[i].glyph);
+            CHECK(near(joined.glyphs()[i].position.x, natural.glyphs()[i].position.x));
+        }
+    }
+    const TextLayout mixed(word + " abc", style);
+    CHECK(mixed.size().width >= layout(word + " abc").size().width + 9.99f);
+    const TextLayout rtl("אבג", style);
+    CHECK(near(rtl.size().width, layout("אבג").size().width + 10));
+    checkCaretsRoundTrip(rtl);
+}
+
 TEST(latinLine) {
     const TextLayout t = layout("Hello world");
     CHECK(t.lines().size() == 1);

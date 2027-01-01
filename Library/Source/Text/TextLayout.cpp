@@ -102,10 +102,32 @@ static void initializeBreaks() {
     });
 }
 
+// The break, bidi and shaping libraries must agree on every byte boundary.
+// Only malformed input needs a copy. Substitute one ASCII glyph per bad byte
+// so the caller's original byte offsets still address the same spans.
+static std::string repairedUtf8(std::string_view input) {
+    std::string repaired;
+    for (std::size_t i = 0; i < input.size();) {
+        if (static_cast<unsigned char>(input[i]) < 0x80) {
+            ++i;
+            continue;
+        }
+        const auto length = decodeUtf8(input, i).second;
+        if (length == 1) {
+            if (repaired.empty()) repaired.assign(input);
+            repaired[i] = '?';
+        }
+        i += length;
+    }
+    return repaired;
+}
+
 std::vector<std::size_t> graphemeOffsets(std::string_view text) {
     initializeBreaks();
     std::vector<std::size_t> result{0};
     if (text.empty()) return result;
+    const auto repaired = repairedUtf8(text);
+    if (!repaired.empty()) text = repaired;
     std::vector<char> breaks(text.size());
     set_graphemebreaks_utf8(reinterpret_cast<const utf8_t*>(text.data()), text.size(), nullptr, breaks.data());
     for (std::size_t i = 1; i < text.size(); ++i)
@@ -226,6 +248,7 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
 
     // ---- shaping ----
     std::vector<float> advance(text.size() + 1, 0.0f);     // per cluster, at its first byte
+    const bool tracking = style.letterSpacing != 0 && std::isfinite(style.letterSpacing);
     const hb_language_t language =
         options.language.empty() ? hb_language_get_default() : hb_language_from_string(options.language.c_str(), -1);
     for (Item& item : items) {
@@ -236,7 +259,12 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
         hb_buffer_set_direction(buffer, item.level & 1 ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
         hb_buffer_set_script(buffer, item.script);
         hb_buffer_set_language(buffer, language);
-        hb_shape(item.font->impl().hbFont, buffer, nullptr, 0);
+        // Let Latin letters such as f and i take separate advances when tracked.
+        // Required ligatures and contextual shaping remain under the shaper's control.
+        constexpr hb_feature_t separate[] = {{HB_TAG('l', 'i', 'g', 'a'), 0, 0, HB_FEATURE_GLOBAL_END},
+                                             {HB_TAG('c', 'l', 'i', 'g'), 0, 0, HB_FEATURE_GLOBAL_END}};
+        const bool latin = tracking && item.script == HB_SCRIPT_LATIN;
+        hb_shape(item.font->impl().hbFont, buffer, latin ? separate : nullptr, latin ? 2 : 0);
         unsigned count = 0;
         const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &count);
         const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer, &count);
@@ -247,6 +275,34 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
                                 positions[k].x_offset * scale, positions[k].y_offset * scale};
             item.glyphs.push_back(g);
             advance[g.cluster] += g.advance;
+        }
+    }
+    // Charge each gap to the following logical cluster. At a soft break its
+    // first gap drops out, just as it does when emitting a new visual line.
+    std::vector<float> gaps;
+    if (tracking) {
+        gaps.resize(end - begin);
+        std::size_t previous = end;
+        float previousWidth = 0;
+        bool previousCursive = false;
+        for (auto i = begin; i < end; ++i) {
+            if (advance[i] <= 0 || !graphemeBoundary[i]) continue;
+            const auto code = decodeUtf8(view, i).first;
+            const auto script = scripts[i];
+            const bool cursive = (isArabicScript(script) || script == HB_SCRIPT_MONGOLIAN ||
+                                  script == HB_SCRIPT_MANDAIC || script == HB_SCRIPT_ADLAM) &&
+                                 !isSpace(code) && hb_unicode_general_category(hb_unicode_funcs_get_default(), code)
+                                                       != HB_UNICODE_GENERAL_CATEGORY_DECIMAL_NUMBER;
+            const float natural = advance[i];
+            if (previous != end && levels[previous - begin] == levels[i - begin] && !(previousCursive && cursive)) {
+                // Tight tracking must leave a usable caret interval on either side.
+                const float gap = std::max(style.letterSpacing, -.5f * std::min(natural, previousWidth));
+                gaps[i - begin] = gap;
+                advance[i] += gap;
+            }
+            previous = i;
+            previousWidth = natural;
+            previousCursive = cursive;
         }
     }
     const auto widthOf = [&](std::size_t from, std::size_t to) {
@@ -263,7 +319,7 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
     float width = 0;
     for (std::size_t i = begin; i < end;) {
         const auto [c, length] = decodeUtf8(view, i);
-        const float w = widthOf(i, i + length);
+        float w = widthOf(i, i + length);
         // a space may hang past the end of a line; anything else that does not fit starts a new one
         if (!isSpace(c) && width + w > options.maxWidth && i > lineStart) {
             std::size_t cut = lastBreak != std::string::npos && lastBreak > lineStart ? lastBreak : i;
@@ -277,6 +333,10 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
             lineStart = cut;
             lastBreak = std::string::npos;
             width = widthOf(lineStart, i);
+            if (tracking) {
+                if (lineStart == i) w -= gaps[i - begin];
+                else width -= gaps[lineStart - begin];
+            }
         }
         width += w;
         if (lineBreaks[i + length - 1] == LINEBREAK_ALLOWBREAK)
@@ -331,6 +391,12 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
                 const auto emit = [&](const Item& item, const ShapedGlyph& g) {
                     if (g.cluster < runBegin || g.cluster >= runEnd)
                         return;
+                    if (tracking && boxes.size() > firstBox && boxes.back().begin != g.cluster &&
+                        boxes.back().begin >= runBegin && boxes.back().begin < runEnd) {
+                        const auto boundary = runRtl ? boxes.back().begin : g.cluster;
+                        x += gaps[boundary - begin];
+                        boxes.back().x1 = x;
+                    }
                     glyphs.push_back(PositionedGlyph{item.font, g.glyph, {x + g.xOffset, line.baseline - g.yOffset}, g.cluster, item.size});
                     if (boxes.size() > firstBox && boxes.back().begin == g.cluster)
                         boxes.back().x1 = x + g.advance;
@@ -371,7 +437,7 @@ void TextLayout::Data::layoutParagraph(std::size_t begin, std::size_t end, SBAlg
         std::size_t contentEnd = lineEnd;
         while (!options.includeTrailingSpaces && contentEnd > lineBegin && isSpace(static_cast<unsigned char>(text[contentEnd - 1])))
             --contentEnd;
-        const float trailing = widthOf(contentEnd, lineEnd);
+        const float trailing = contentEnd == lineBegin ? x : widthOf(contentEnd, lineEnd);
         line.width = x - trailing;
         line.left = line.rightToLeft ? trailing : 0;
         lines.push_back(line);
@@ -437,13 +503,18 @@ TextLayout::TextLayout(std::string text, const TextStyle& style, const TextOptio
 TextLayout::TextLayout(std::string text, const TextStyle& style, const TextOptions& options, std::span<const FontSpan> spans)
     : data_(std::make_unique<Data>()) {
     data_->spans = spans;
-    data_->text = std::move(text);
     data_->style = style;
     data_->options = options;
-    if (!data_->style.fonts.empty())
+    if (!data_->style.fonts.empty()) {
+        auto repaired = repairedUtf8(text);
+        const bool changed = !repaired.empty();
+        data_->text = changed ? std::move(repaired) : std::move(text);
         data_->layout();
-    else
+        if (changed) data_->text = std::move(text);
+    } else {
+        data_->text = std::move(text);
         data_->graphemeBoundary.assign(data_->text.size() + 1, true);
+    }
     data_->spans = {};
 }
 

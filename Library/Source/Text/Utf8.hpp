@@ -18,13 +18,13 @@ inline std::pair<char32_t, std::size_t> decodeUtf8(std::string_view text, std::s
         return {b0, 1};
     std::size_t length = 0;
     char32_t c = 0;
-    if ((b0 & 0xE0) == 0xC0) {
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
         length = 2;
         c = b0 & 0x1F;
     } else if ((b0 & 0xF0) == 0xE0) {
         length = 3;
         c = b0 & 0x0F;
-    } else if ((b0 & 0xF8) == 0xF0) {
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
         length = 4;
         c = b0 & 0x07;
     } else {
@@ -37,6 +37,9 @@ inline std::pair<char32_t, std::size_t> decodeUtf8(std::string_view text, std::s
             return {0xFFFD, 1};
         c = (c << 6) | (byte(i + k) & 0x3F);
     }
+    if ((length == 3 && c < 0x800) || (length == 4 && c < 0x10000) ||
+        (c >= 0xD800 && c <= 0xDFFF) || c > 0x10FFFF)
+        return {0xFFFD, 1};
     return {c, length};
 }
 

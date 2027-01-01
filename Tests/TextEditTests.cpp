@@ -54,6 +54,27 @@ constexpr auto shift = platform::KeyModifiers::Shift;
 
 } // namespace
 
+TEST(letterSpacingReflowsStyledTextAndPreservesSelection) {
+    Edited e;
+    auto& edit = *e.edit;
+    edit.setLineNumbers(false);
+    edit.setWrap(true);
+    edit.appendBlock("abc", {.size = 19});
+    edit.appendBlock("defghij\nnext");
+    edit.select({0, 1}, {0, 4});
+    e.root.setSize({145, 300});
+    e.root.layout();
+    const auto before = edit.pointOf({1, 0}).y;
+    edit.setLetterSpacing(16);
+    e.root.layout();
+    CHECK(edit.pointOf({1, 0}).y > before);
+    CHECK(edit.text(edit.selection()) == "bcd");
+    CHECK(edit.positionAt(edit.pointOf({0, 7})) == (TextPosition{0, 7}));
+    edit.setLetterSpacing(0);
+    e.root.layout();
+    CHECK(edit.pointOf({1, 0}).y == before);
+}
+
 TEST(lineSpacingKeepsScrolledTextAndWrappedHitTestingAligned) {
     Edited e;
     auto& edit = *e.edit;

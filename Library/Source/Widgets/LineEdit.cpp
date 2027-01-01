@@ -154,6 +154,13 @@ void LineEdit::setVerticalTextAlignment(text::VerticalAlignment alignment) {
     updateInputArea();
 }
 
+void LineEdit::setLetterSpacing(float spacing) {
+    if (!std::isfinite(spacing) || spacing == letterSpacing_) return;
+    letterSpacing_ = spacing;
+    onStyleChanged();
+    invalidatePaint();
+}
+
 void LineEdit::setTextDirection(std::optional<text::TextDirection> direction) {
     if (direction_ == direction) return;
     direction_ = direction;
@@ -204,7 +211,7 @@ const text::TextLayout* LineEdit::textLayout() {
         return nullptr;
     if (!layout_) {
         // aligned here (textOrigin), not by the layout
-        layout_.emplace(shown(), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize},
+        layout_.emplace(shown(), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize, 1, letterSpacing_},
                         text::TextOptions{.direction = direction_.value_or(text::TextDirection::Auto),
                                           .alignment = text::TextAlignment::Left, .includeTrailingSpaces = true});
     }
@@ -216,7 +223,7 @@ const text::TextLayout* LineEdit::placeholderLayout() {
     if (!ui)
         return nullptr;
     if (!placeholderLayout_) {
-        placeholderLayout_.emplace(translate(placeholder_), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize},
+        placeholderLayout_.emplace(translate(placeholder_), text::TextStyle{{&ui->defaultFont()}, ui->theme.fontSize, 1, letterSpacing_},
                                    text::TextOptions{.direction = direction_.value_or(text::TextDirection::Auto),
                                                      .alignment = text::TextAlignment::Left});
     }

@@ -44,6 +44,8 @@ public:
     text::VerticalAlignment verticalTextAlignment() const { return vertical_; }
     // Unset keeps Start/End relative to the UI. Auto follows each paragraph.
     void setTextDirection(std::optional<text::TextDirection> direction);
+    void setLetterSpacing(float spacing);
+    float letterSpacing() const { return letterSpacing_; }
     std::optional<text::TextDirection> textDirection() const { return direction_; }
     void setWrap(bool wrap);
     // Multiplier of each visual line's natural height, including soft wraps.
@@ -78,6 +80,7 @@ private:
     bool muted_ = false;
     text::TextAlignment alignment_ = text::TextAlignment::Start;
     std::optional<text::TextDirection> direction_;
+    float letterSpacing_ = 0;
     text::VerticalAlignment vertical_ = text::VerticalAlignment::Center;
     bool wrap_ = false;
     float lineSpacing_ = 1;
