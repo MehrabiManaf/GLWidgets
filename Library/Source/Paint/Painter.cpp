@@ -719,8 +719,35 @@ DrawCommand& Painter::command(TextureId texture, bool anyTexture, bool scene) {
     return list_.commands.back();
 }
 
+void Painter::drawAffine(Affine m, const std::function<void()>& draw) {
+    const auto t = transform();
+    const float det = m.xx * m.yy - m.xy * m.yx;
+    if (!std::isfinite(det) || det == 0 || !std::isfinite(m.dx) || !std::isfinite(m.dy)) return;
+    // Conjugate the local matrix by pan/zoom. Keep the hardware scissor in
+    // target coordinates and pull its bounding box back for CPU and glyph culling.
+    const auto origin = t.translation;
+    m.dx = t.scale * m.dx + origin.x - m.xx * origin.x - m.xy * origin.y;
+    m.dy = t.scale * m.dy + origin.y - m.yx * origin.x - m.yy * origin.y;
+    const auto r = cullingBounds();
+    const float x = r.x + r.width * .5f - m.dx, y = r.y + r.height * .5f - m.dy;
+    const float w = (std::abs(m.yy) * r.width + std::abs(m.xy) * r.height) / std::abs(det);
+    const float h = (std::abs(m.yx) * r.width + std::abs(m.xx) * r.height) / std::abs(det);
+    struct Restore {
+        std::optional<Rect>& clip;
+        std::optional<Rect> previous;
+        ~Restore() { clip = previous; }
+    } restore{affineClip_, affineClip_};
+    affineClip_ = Rect{(m.yy*x - m.xy*y)/det - w*.5f, (m.xx*y - m.yx*x)/det - h*.5f, w, h};
+    const auto first = list_.vertices.size();
+    draw();
+    for (auto i = first; i < list_.vertices.size(); ++i) {
+        auto& p = list_.vertices[i].position;
+        p = {m.xx * p.x + m.xy * p.y + m.dx, m.yx * p.x + m.yy * p.y + m.dy};
+    }
+}
+
 bool Painter::culled(const Rect& bounds) const {
-    return bounds.intersected(clips_.back()).empty();
+    return bounds.intersected(cullingBounds()).empty();
 }
 
 void Painter::transformed(std::span<const Point> points) {

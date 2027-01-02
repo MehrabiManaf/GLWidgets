@@ -258,6 +258,22 @@ TEST(bezierCurvesAreFlattenedToTheirTolerance) {
     CHECK(middle);
 }
 
+TEST(AffineDrawCullsInLocalCoordinatesAndRestoresTheViewport) {
+    paint::DrawList list;
+    paint::Painter p(list, {0, 0, 100, 100}, 1);
+    p.pushTransform({2, {5, 7}});
+    p.drawAffine({0, -1, 25, 1, 0, -200}, [&] {
+        p.fillRect({205, 5, 10, 10}, Color{1, 0, 0, 1});
+        p.fillRect({0, 0, 5, 5}, Color{1, 0, 0, 1});
+    });
+    p.fillRect({0, 0, 5, 5}, Color{1, 0, 0, 1});
+    p.popTransform();
+    CHECK(list.vertices.size() == 8);
+    CHECK(std::abs(list.vertices[0].position.x - 45) < 1.1f);
+    CHECK(std::abs(list.vertices[0].position.y - 17) < 1.1f);
+    CHECK(list.vertices.back().position.x < 17);
+}
+
 TEST(aBoxInAGradientHasItsColorsAtItsTopAndBottom) {
     paint::DrawList list;
     {

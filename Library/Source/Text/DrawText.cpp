@@ -44,7 +44,7 @@ void drawText(paint::Painter& painter, GlyphAtlas& atlas, const TextLayout& layo
     const Point fieldRange{GlyphAtlas::fieldRange / static_cast<float>(fieldSize.width),
                            GlyphAtlas::fieldRange / static_cast<float>(fieldSize.height)};
     // the clip on the target, in pixels: a long line's glyphs out of it are not even looked up
-    const Rect clip = painter.clip();
+    const Rect clip = painter.cullingBounds();
     const float clipLeft = clip.x * pixelsPerDip, clipRight = clip.right() * pixelsPerDip;
     for (const PositionedGlyph& g : layout.glyphs()) {
         const float pixelSize = g.size * pixelScale;

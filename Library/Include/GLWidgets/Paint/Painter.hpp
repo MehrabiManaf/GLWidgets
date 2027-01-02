@@ -14,6 +14,7 @@
 #include <GLWidgets/Paint/Scene.hpp>
 #include <GLWidgets/Paint/Transform.hpp>
 
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -196,6 +197,13 @@ public:
     // Cuts what follows to `rect` (intersected with the clip in effect) until popClip.
     void pushClip(const Rect& rect);
     void popClip();
+    // Map 2D primitives in local coordinates. The current viewport clips the
+    // result. The callback draws primitives only, without changing clips or drawing 3D scenes.
+    struct Affine {
+        float xx = 1, xy = 0, dx = 0, yx = 0, yy = 1, dy = 0;
+    };
+    void drawAffine(Affine matrix, const std::function<void()>& draw);
+    const Rect& cullingBounds() const { return affineClip_ ? *affineClip_ : clip(); }
     // Applies `transform` to what follows (after the transforms in effect) until popTransform.
     void pushTransform(const Transform& transform);
     void popTransform();
@@ -234,6 +242,7 @@ private:
     DrawList& list_;
     float pixelsPerDip_;
     std::vector<Rect> clips_;
+    std::optional<Rect> affineClip_;
     std::vector<Transform> transforms_;
     std::vector<Point> points_;         // scratch, so that a polyline does not allocate each time
     std::vector<Point> normals_;

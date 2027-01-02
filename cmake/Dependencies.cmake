@@ -55,6 +55,8 @@ FetchContent_MakeAvailable(harfbuzz)
 add_library(glw_harfbuzz STATIC ${harfbuzz_SOURCE_DIR}/src/harfbuzz.cc)
 target_include_directories(glw_harfbuzz SYSTEM PUBLIC ${harfbuzz_SOURCE_DIR}/src)
 target_compile_features(glw_harfbuzz PRIVATE cxx_std_17)
+# HarfBuzz checks whether the platform runs exit handlers on module unload.
+target_compile_definitions(glw_harfbuzz PRIVATE HAVE_ATEXIT=1)
 if(MSVC)
     target_compile_options(glw_harfbuzz PRIVATE /bigobj /utf-8)
 endif()

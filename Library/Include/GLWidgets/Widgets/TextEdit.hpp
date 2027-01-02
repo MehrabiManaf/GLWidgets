@@ -251,7 +251,7 @@ private:
         std::string removed;
         std::string inserted;
         std::vector<Block> insertedStyles, removedStyles;
-        std::optional<TextPosition> styleEnd; // formatting only, leaves the text and line tones untouched
+        std::optional<TextPosition> styleEnd{}; // formatting only, leaves the text and line tones untouched
     };
     struct Step {                           // what one undo takes back
         std::vector<Edit> edits;
