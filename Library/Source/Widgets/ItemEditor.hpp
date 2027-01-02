@@ -15,7 +15,8 @@ namespace glw {
 
 class ItemEditor {
 public:
-    explicit ItemEditor(Widget& view) : view_(view) {}
+    explicit ItemEditor(Widget& view) : ItemEditor(view, view) {}
+    ItemEditor(Widget& view, Widget& focusTarget) : view_(view), focusTarget_(focusTarget) {}
     ~ItemEditor();
     ItemEditor(const ItemEditor&) = delete;
     ItemEditor& operator=(const ItemEditor&) = delete;
@@ -40,6 +41,7 @@ private:
     void end();
 
     Widget& view_;
+    Widget& focusTarget_;
     Frame* frame_ = nullptr;
     Widget* editor_ = nullptr;
     std::function<void()> commit_;

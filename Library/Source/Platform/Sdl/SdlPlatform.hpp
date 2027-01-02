@@ -5,6 +5,8 @@
 // systems (Windows) and points on others (macOS, Wayland), what comes out is in dips everywhere.
 #include <GLWidgets/Platform/Platform.hpp>
 
+#include "Platform/Sdl/KeyRepeatBatch.hpp"
+
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_mouse.h>
 
@@ -61,7 +63,7 @@ public:
     void windowDestroyed() { --windows_; }
 
 private:
-    bool translate(const SDL_Event& in, Event& out) const;      // false for an event GLWidgets does not report
+    bool translate(const SDL_Event& in, Event& out);      // false for an event GLWidgets does not report
     // SDL's event watch: it sees events as they are made, from inside the system's loops too
     static bool SDLCALL watch(void* data, SDL_Event* event);
 
@@ -71,9 +73,8 @@ private:
     std::function<void(WindowId)> exposeHandler_;
     std::function<void(WindowId)> moveHandler_;
     mutable Uint64 preciseWheel_ = 0;       // when the wheel last turned by a fraction of a step (nanoseconds)
-    // A key's repeat that comes long after it was due (made up at once for a while the program did not read its events:
-    // Wayland's repeats are SDL's own), and the text it types: dropped
-    mutable bool lateRepeat_ = false;
+    KeyRepeatBatch repeats_;
+    SDL_WindowID skippedTextWindow_ = 0;
     bool watching_ = false;
     std::atomic<bool> ownsClipboard_{false};
     bool waylandNeedsAlpha_ = false;

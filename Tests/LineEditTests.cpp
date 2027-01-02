@@ -4,6 +4,7 @@
 // method's composition, the mouse.
 #include "Check.hpp"
 #include "TestUi.hpp"
+#include "../Library/Source/Platform/Sdl/KeyRepeatBatch.hpp"
 
 #include <GLWidgets/Widgets/LineEdit.hpp>
 #include <GLWidgets/Widgets/UiRoot.hpp>
@@ -83,6 +84,23 @@ TEST(alignedInputKeepsItsCaretAndMouseInTheSamePlace) {
     const auto top = f.host.inputArea.y;
     f.edit->setVerticalTextAlignment(text::VerticalAlignment::Bottom);
     CHECK(f.host.inputArea.y > top + 25);
+}
+
+TEST(linuxKeyRepeatsDoNotReplayAStalledFrame) {
+    platform::sdl::KeyRepeatBatch batch;
+    CHECK(!batch.drop(1, 27, false, true));
+    for (int i = 0; i < 9; ++i)
+        CHECK(batch.drop(1, 27, true, true));
+    // A real second press is independent, even within the same pump.
+    CHECK(!batch.drop(1, 27, false, true));
+    batch = {};
+    CHECK(!batch.drop(1, 27, true, true));
+    CHECK(batch.drop(1, 27, true, true));
+    CHECK(!batch.drop(1, 28, true, true));
+    CHECK(!batch.drop(2, 28, true, true));
+    batch = {};
+    CHECK(batch.drop(1, 27, true, false));
+    CHECK(!batch.drop(1, 27, false, false));
 }
 
 TEST(typingAndDeleting) {

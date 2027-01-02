@@ -212,9 +212,10 @@ private:
 
 // ---- the view ----
 
-TableView::TableView() : rows_(std::make_shared<Rows>(*this)), editor_(std::make_unique<ItemEditor>(*this)) {
+TableView::TableView() : rows_(std::make_shared<Rows>(*this)) {
     setClipsChildren(true);
     list_ = &add(std::make_unique<ListView>());
+    editor_ = std::make_unique<ItemEditor>(*this, *list_);
     list_->setModel(rows_);
     list_->setDelegate(std::make_unique<RowDelegate>(*this));
     header_ = &add(std::make_unique<Strip>(*this, true));
@@ -922,6 +923,10 @@ std::optional<std::size_t> TableView::edgeAt(Point point) const {
 }
 
 void TableView::onPreviewMouse(MouseEvent& event) {
+    // A double-click inside the editor selects a word. Reopening its cell
+    // would commit a partial edit and replace the widget under the pointer.
+    if (event.type == MouseEventType::Press && editor() && editor()->hovered())
+        return;
     switch (event.type) {
     case MouseEventType::Wheel: {
         // across: the wheel turned with Shift, or tilted

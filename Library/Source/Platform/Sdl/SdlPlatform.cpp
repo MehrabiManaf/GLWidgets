@@ -16,6 +16,7 @@
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_timer.h>
@@ -127,6 +128,8 @@ bool SdlPlatform::pollEvent(Event& event) {
         if (translate(in, event))
             return true;
     }
+    repeats_ = {};
+    skippedTextWindow_ = 0;
     return false;
 }
 
@@ -416,7 +419,12 @@ std::optional<bool> SdlPlatform::systemDark() const {
     }
 }
 
-bool SdlPlatform::translate(const SDL_Event& in, Event& out) const {
+bool SdlPlatform::translate(const SDL_Event& in, Event& out) {
+    // SDL emits the typed text immediately after its key event. Never carry a
+    // rejected repeat over to another key, composition, window or event pump.
+    const SDL_WindowID skipped = std::exchange(skippedTextWindow_, 0);
+    if (skipped && in.type == SDL_EVENT_TEXT_INPUT && in.text.windowID == skipped)
+        return false;
     switch (in.type) {
     case SDL_EVENT_QUIT:
         out = QuitRequested{};
@@ -449,6 +457,7 @@ bool SdlPlatform::translate(const SDL_Event& in, Event& out) const {
         return true;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+        repeats_ = {};
         out = WindowFocusChanged{in.window.windowID, in.type == SDL_EVENT_WINDOW_FOCUS_GAINED};
         return true;
     case SDL_EVENT_WINDOW_MOUSE_ENTER:
@@ -484,17 +493,33 @@ bool SdlPlatform::translate(const SDL_Event& in, Event& out) const {
     }
 
     case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
-        // a repeat due more than a fifth of a second ago: one of those made up at once to catch up after the program was
-        // busy (a key held then is not typed dozens of times), it and its text dropped
-        lateRepeat_ = in.key.repeat && in.key.down && SDL_GetTicksNS() > in.key.timestamp + 200'000'000;
-        if (lateRepeat_)
+    case SDL_EVENT_KEY_UP: {
+        const bool repeat = in.key.down && in.key.repeat;
+        bool discard = repeat && SDL_GetTicksNS() > in.key.timestamp + 200'000'000;
+#if defined(__linux__)
+        // SDL has already pumped the release when a stalled frame queued
+        // both ends of a tap. Its synthetic repeats can have fresh timestamps.
+        const auto code = in.key.scancode;
+        bool held = true;
+        if (repeat && code != SDL_SCANCODE_UNKNOWN) {
+            int count = 0;
+            const bool* keys = SDL_GetKeyboardState(&count);
+            if (static_cast<unsigned>(code) < static_cast<unsigned>(count))
+                held = keys[code];
+        }
+        if (in.key.down)
+            discard |= repeats_.drop(in.key.windowID, code, repeat, held);
+        else
+            repeats_ = {};
+#endif
+        if (discard) {
+            skippedTextWindow_ = in.key.windowID;
             return false;
+        }
         out = KeyChanged{in.key.windowID, toKey(in.key.key), toModifiers(in.key.mod), in.key.down, in.key.repeat};
         return true;
+    }
     case SDL_EVENT_TEXT_INPUT:
-        if (std::exchange(lateRepeat_, false))
-            return false;
         out = TextInput{in.text.windowID, in.text.text ? in.text.text : ""};
         return true;
     case SDL_EVENT_TEXT_EDITING:

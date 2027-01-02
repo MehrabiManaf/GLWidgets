@@ -239,6 +239,26 @@ TEST(aTableSortsByAHeaderClickAndFilters) {
     CHECK(static_cast<Label*>(p.table->cellWidget(2, 0))->text().source == "Mina");
 }
 
+TEST(doubleClickInsideACellEditorKeepsTheUncommittedText) {
+    Peopled p;
+    const auto at = p.cell(1, 0);
+    click(p.root, at, 2);
+    type(p.root, "New name");
+    auto* field = dynamic_cast<LineEdit*>(p.table->editor());
+    CHECK(field);
+    if (!field) return;
+    const auto original = p.people->names[1];
+    click(p.root, field->mapToRoot({12, field->size().height / 2}), 2);
+    CHECK(p.people->names[1] == original);
+    CHECK(field == p.table->editor());
+    if (field == p.table->editor()) {
+        const auto [start, end] = field->selection();
+        CHECK(field->text().substr(start, end - start) == "New");
+    }
+    key(p.root, platform::Key::Escape);
+    CHECK(p.people->names[1] == original && p.table->list().hasFocus());
+}
+
 TEST(aTableCellIsEditedInWhateverWidgetItsDelegateMakes) {
     Peopled p;
     p.table->list().focus();

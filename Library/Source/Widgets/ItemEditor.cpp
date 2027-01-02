@@ -113,7 +113,7 @@ void ItemEditor::end() {
     frame->setVisible(false);
     // the focus back to the view; the frame gone after the event (it may be in one of its handlers)
     if (hadFocus)
-        view_.focus();
+        focusTarget_.focus();
     Widget* view = &view_;
     // Losing focus can commit the edit before the click removes the whole view.
     const auto remove = [view, frame, lifetime = std::weak_ptr(lifetime_)] {
